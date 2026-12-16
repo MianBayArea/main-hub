@@ -7,3 +7,5 @@ Upload all four files to GitHub. Railway custom start command: python app.py
 (or gunicorn --workers 1 --bind 0.0.0.0:$PORT app:app).
 New default intake fields and direct deposit choice; existing custom field settings are preserved.
 Direct Deposit is a demo workflow with typed signature, fictional last four digits only, Admin review and status history. No actual bank details, SSN, DOB, ID upload, PDF authorization, email verification or live payroll integration. Do not enter real employee information. Existing W-4/I-9 remain external HR verification. Back up database before deployment. Runtime tests not performed in this environment.
+
+V1.2.2: shared responsive layout, sidebar navigation, rounded controls, manager dashboard with live employee/punch counts. Existing routes and database retained. No new payroll security functionality. Browser/runtime testing not completed; syntax checked only. Shift Lead retains personal homepage. 
