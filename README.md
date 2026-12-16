@@ -1,3 +1,9 @@
 MIAN V1.2 TEST BUILD — not for real employee data.
 Back up mian.db before deploying. Upload app.py and requirements.txt to GitHub. Railway: set DATA_DIR to a mounted persistent volume, SECRET_KEY to a strong random secret. Set ADMIN_RESET_PASSWORD (10+ characters) and ADMIN_RESET_VERSION (unique value e.g. 1) to reset admin once per database. Remove reset password after successful login. For a new database ADMIN_PASSWORD sets initial password. Use HTTPS. Start command: gunicorn --bind 0.0.0.0:$PORT app:app (one worker).
 Invitations: copy private link once, send manually; expires and is single use. No email OTP, draft saving, QR or automatic email yet. Only basic placeholder fields; edit bilingual text fields via JSON in Onboarding Settings. No exact Lark migration. Do not collect SSN or real HR data. W-4/I-9 blank PDF templates only, HR verifies externally; no official electronic signing or signed form storage. Handbook typed acknowledgment and certificate PDF upload/review. No certificate expiration reminders or training links yet. Partial Spanish translation. Database is not encrypted by this application. Existing V1.1 tables retained; production security and migration testing required.
+
+V1.2.1 TEST ONLY
+Upload all four files to GitHub. Railway custom start command: python app.py
+(or gunicorn --workers 1 --bind 0.0.0.0:$PORT app:app).
+New default intake fields and direct deposit choice; existing custom field settings are preserved.
+Direct Deposit is a demo workflow with typed signature, fictional last four digits only, Admin review and status history. No actual bank details, SSN, DOB, ID upload, PDF authorization, email verification or live payroll integration. Do not enter real employee information. Existing W-4/I-9 remain external HR verification. Back up database before deployment. Runtime tests not performed in this environment.
