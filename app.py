@@ -19,11 +19,11 @@ def user():
  with db() as c: return c.execute('SELECT * FROM profiles WHERE name=? AND active=1',(session.get('user'),)).fetchone()
 @app.before_request
 def guard():
- if request.endpoint=='login': return
+ if request.endpoint in ['login','invite']: return
  if not user(): return redirect('/login')
  if request.method=='POST' and (not session.get('csrf') or request.form.get('csrf')!=session['csrf']): abort(403)
 def page(title,body,**kw):
- u=user(); return render_template_string('''<!doctype html><html><meta name="viewport" content="width=device-width,initial-scale=1"><title>MIAN</title><style> *{box-sizing:border-box}body{margin:0;background:#f4f7f4;color:#23382c;font:15px system-ui}header,nav{background:white;padding:16px 5%;display:flex;gap:16px;flex-wrap:wrap}header{justify-content:space-between;border-bottom:1px solid #dce5df}a{color:#35694d;text-decoration:none}main{max-width:900px;margin:auto;padding:24px}section{background:white;border:1px solid #dce5df;border-radius:12px;padding:20px;margin:14px 0}input,select,textarea{display:block;width:100%;padding:11px;margin:7px 0 15px;border:1px solid #cbd8ce;border-radius:7px;font:inherit}button{background:#397957;color:white;border:0;padding:12px 18px;border-radius:7px;cursor:pointer}small{color:#64766b}h1{font-size:25px}h2{font-size:19px}pre{white-space:pre-wrap;font:inherit}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:12px}</style><header><b>MIAN / OPERATIONS</b>{% if u %}<span>{{u.display}} · {{u.role}} <a href="/logout">Sign out</a></span>{% endif %}</header>{% if u %}<nav><a href="/">Home</a><a href="/onboarding">Onboarding</a><a href="/training">Training</a><a href="/punch">Time Punch</a><a href="/profile">Profile</a>{% if u.role in ['Admin','Store Lead'] %}<a href="/review">Review</a><a href="/people">Employees</a>{% endif %}{% if u.role=='Admin' %}<a href="/courses">Course Setup</a>{% endif %}</nav>{% endif %}<main><h1>{{title}}</h1>{{body|safe}}</main></html>''',title=title,u=u,body=render_template_string(body,u=u,stores=STORES,**kw))
+ u=user(); return render_template_string('''<!doctype html><html><meta name="viewport" content="width=device-width,initial-scale=1"><title>MIAN</title><style> *{box-sizing:border-box}body{margin:0;background:#f4f7f4;color:#23382c;font:15px system-ui}header,nav{background:white;padding:16px 5%;display:flex;gap:16px;flex-wrap:wrap}header{justify-content:space-between;border-bottom:1px solid #dce5df}a{color:#35694d;text-decoration:none}main{max-width:900px;margin:auto;padding:24px}section{background:white;border:1px solid #dce5df;border-radius:12px;padding:20px;margin:14px 0}input,select,textarea{display:block;width:100%;padding:11px;margin:7px 0 15px;border:1px solid #cbd8ce;border-radius:7px;font:inherit}button{background:#397957;color:white;border:0;padding:12px 18px;border-radius:7px;cursor:pointer}small{color:#64766b}h1{font-size:25px}h2{font-size:19px}pre{white-space:pre-wrap;font:inherit}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:12px}</style><header><b>MIAN / OPERATIONS</b>{% if u %}<span>{{u.display}} · {{u.role}} <a href="/logout">Sign out</a></span>{% endif %}</header>{% if u %}<nav><a href="/">Home</a><a href="/onboarding">Onboarding</a><a href="/training">Training</a><a href="/punch">Time Punch</a><a href="/profile">Profile</a>{% if u.role in ['Admin','Store Lead'] %}<a href="/review">Review</a><a href="/people">Employees</a><a href="/invitations">Invitations</a><a href="/progress">Onboarding Progress</a>{% endif %}{% if u.role=='Admin' %}<a href="/courses">Course Setup</a><a href="/setup">Onboarding Settings</a>{% endif %}</nav>{% endif %}<main><h1>{{title}}</h1>{{body|safe}}</main></html>''',title=title,u=u,body=render_template_string(body,u=u,stores=STORES,**kw))
 TOKEN='<input type="hidden" name="csrf" value="{{session.csrf}}">'
 @app.route('/login',methods=['GET','POST'])
 def login():
@@ -70,7 +70,6 @@ def courses():
  return page('Course & Onboarding Setup','<section><form method="post">'+TOKEN+'''<select name="category">{% for x in ['General','FOH','BOH','Onboarding'] %}<option>{{x}}</option>{% endfor %}</select><input name="title" placeholder="Item title" required><textarea name="content" placeholder="Training material / onboarding instructions" required></textarea><button>Publish item / new version</button></form></section>{% for r in rows %}<section>{{r.category}} · {{r.title}} · V{{r.version}}</section>{% endfor %}''',rows=rows)
 def allowed(u,cat): return cat in ['General','Onboarding'] or u['dept'] in [cat,'Both'] or u['role']=='Admin'
 @app.route('/training')
-@app.route('/onboarding')
 def training():
  u=user(); onboarding=request.path=='/onboarding'
  with db() as c: rows=[r for r in c.execute('SELECT c.*,s.signature,s.stamp FROM courses c LEFT JOIN signatures s ON s.course=c.id AND s.user=? WHERE c.version=(SELECT MAX(version) FROM courses WHERE category=c.category AND title=c.title) ORDER BY category,title',(u['name'],)) if allowed(u,r['category']) and (r['category']=='Onboarding')==onboarding]
@@ -114,4 +113,117 @@ def review():
   rows=[r for r in c.execute('SELECT p.*,pr.role AS ownerrole FROM punches p JOIN profiles pr ON p.user=pr.name ORDER BY p.id DESC') if canreview(u,r)]
   history={r['id']:c.execute('SELECT * FROM reviews WHERE punch=? ORDER BY id',(r['id'],)).fetchall() for r in rows}
  return page('Time Punch Requests','''{% for r in rows %}<section><b>{{r.user}} · {{r.store}} · {{r.day}} · {{r.status}}</b><p>{{r.kind}} | Original: {{r.original}} | Actual: {{r.actual}}</p><p>{{r.reason}}</p><small>Signed: {{r.signature}} · {{r.stamp}}</small>{% for h in history[r.id] %}<p>{{h.status}} · {{h.reviewer}} · {{h.signature}} · {{h.stamp}} · {{h.notes}}</p>{% endfor %}{% if (r.status=='Pending' and ((u.role=='Store Lead' and r.ownerrole!='Store Lead') or (u.role=='Admin' and r.ownerrole=='Store Lead'))) or (r.status=='Approved' and u.role=='Admin') %}<form method="post">'''+TOKEN+'''<input type="hidden" name="id" value="{{r.id}}"><textarea name="notes" placeholder="Review notes"></textarea><input name="signature" placeholder="Type full name as signature" required><select name="action">{% if r.status=='Approved' %}<option>Corrected</option>{% else %}<option>Approved</option><option>Returned</option><option>Rejected</option>{% endif %}</select><button>Save review</button></form>{% endif %}</section>{% else %}<section>No requests.</section>{% endfor %}''',rows=rows,history=history)
+import hashlib,json,hmac
+from flask import url_for, send_file
+from io import BytesIO
+app.config['MAX_CONTENT_LENGTH']=12*1024*1024
+with db() as c:
+ c.executescript('''CREATE TABLE IF NOT EXISTS invitations(token TEXT PRIMARY KEY,email TEXT,display TEXT,store TEXT,role TEXT,dept TEXT,hire TEXT,expires TEXT,status TEXT); CREATE TABLE IF NOT EXISTS intake(user TEXT PRIMARY KEY,data TEXT,stamp TEXT); CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY,value TEXT); CREATE TABLE IF NOT EXISTS documents(id INTEGER PRIMARY KEY,kind TEXT,lang TEXT,content BLOB,stamp TEXT); CREATE TABLE IF NOT EXISTS submissions(id INTEGER PRIMARY KEY,user TEXT,kind TEXT,document INTEGER,content BLOB,signature TEXT,status TEXT,stamp TEXT,reviewer TEXT);''')
+ reset=os.getenv('ADMIN_RESET_PASSWORD',''); marker=os.getenv('ADMIN_RESET_VERSION','')
+ if reset and marker and len(reset)>=10 and not c.execute("SELECT 1 FROM settings WHERE key=?",('reset:'+marker,)).fetchone():
+  c.execute("UPDATE users SET password=? WHERE name='admin'",(generate_password_hash(reset),)); c.execute('INSERT INTO settings VALUES (?,?)',('reset:'+marker,'done'))
+def manager():
+ u=user()
+ if u['role'] not in ['Admin','Store Lead']: abort(403)
+ return u
+def digest(t): return hashlib.sha256(t.encode()).hexdigest()
+def fields(c):
+ r=c.execute("SELECT value FROM settings WHERE key='fields'").fetchone()
+ return json.loads(r[0]) if r else [{'key':'phone','en':'Phone','es':'Teléfono','required':True},{'key':'address','en':'Mailing address','es':'Dirección postal','required':True},{'key':'emergency','en':'Emergency contact and phone','es':'Contacto de emergencia y teléfono','required':True}]
+@app.route('/invitations',methods=['GET','POST'])
+def invitations():
+ u=manager(); link=None
+ with db() as c:
+  if request.method=='POST':
+   f=request.form
+   if f.get('revoke'):
+    c.execute("UPDATE invitations SET status='Revoked' WHERE token=? AND status='Invited'"+('' if u['role']=='Admin' else ' AND store=?'),(f['revoke'],) if u['role']=='Admin' else (f['revoke'],u['store']))
+   else:
+    store=f.get('store') if u['role']=='Admin' else u['store']; role=f.get('role'); email=f.get('email','').strip().lower(); days=int(f.get('days','7'))
+    if store not in STORES or role not in (['Employee','Shift Lead','Store Lead'] if u['role']=='Admin' else ['Employee','Shift Lead']) or f.get('dept') not in ['FOH','BOH','Both'] or not re.fullmatch(r'[^\s@]+@[^\s@]+\.[^\s@]+',email) or days not in [3,7,14,30]: abort(400)
+    if c.execute('SELECT 1 FROM users WHERE name=?',(email,)).fetchone(): abort(409,'Account exists')
+    t=secrets.token_urlsafe(32); c.execute('INSERT INTO invitations VALUES (?,?,?,?,?,?,?,?,?)',(digest(t),email,f['display'],store,role,f['dept'],f['hire'],(datetime.datetime.now(datetime.timezone.utc)+datetime.timedelta(days=days)).isoformat(),'Invited')); link=request.url_root.rstrip('/')+'/invite/'+t
+  rows=c.execute('SELECT * FROM invitations'+('' if u['role']=='Admin' else ' WHERE store=?'),() if u['role']=='Admin' else (u['store'],)).fetchall()
+ return page('Onboarding Invitations','''{% if link %}<section>Copy this private link now (shown only once):<input readonly value="{{link}}"></section>{% endif %}<section><form method="post">'''+TOKEN+'''<input name="display" placeholder="Legal name" required><input type="email" name="email" required placeholder="Email">{% if u.role=='Admin' %}<select name="store">{% for s in stores %}<option>{{s}}</option>{% endfor %}</select>{% endif %}<select name="role"><option>Employee</option><option>Shift Lead</option>{% if u.role=='Admin' %}<option>Store Lead</option>{% endif %}</select><select name="dept"><option>FOH</option><option>BOH</option><option>Both</option></select><label>Hire date</label><input type="date" name="hire" required><select name="days">{% for d in [7,3,14,30] %}<option>{{d}}</option>{% endfor %}</select><button>Generate invitation</button></form></section>{% for r in rows %}<section>{{r.display}} · {{r.store}} · {{r.status}} · Expires {{r.expires[:10]}}{% if r.status=='Invited' %}<form method="post">'''+TOKEN+'''<button name="revoke" value="{{r.token}}">Revoke</button></form>{% endif %}</section>{% endfor %}''',rows=rows,link=link)
+@app.route('/invite/<token>',methods=['GET','POST'])
+def invite(token):
+ lang='es' if request.args.get('lang')=='es' else 'en'; es=lang=='es'
+ with db() as c:
+  r=c.execute('SELECT * FROM invitations WHERE token=?',(digest(token),)).fetchone()
+  if not r or r['status']!='Invited' or r['expires']<now(): abort(410,'Invitation expired or used')
+  fs=fields(c)
+  if request.method=='POST':
+   if not session.get('invite_csrf') or not hmac.compare_digest(session['invite_csrf'],request.form.get('invite_csrf','')): abort(403)
+   f=request.form; data={x['key']:f.get(x['key'],'').strip() for x in fs}
+   if any(x['required'] and not data[x['key']] for x in fs) or len(f.get('password',''))<10 or f.get('password')!=f.get('confirm'): abort(400,'Required fields or password invalid')
+   c.execute('BEGIN IMMEDIATE'); changed=c.execute("UPDATE invitations SET status='Account Created' WHERE token=? AND status='Invited'",(digest(token),)).rowcount
+   if not changed: abort(409)
+   if c.execute('SELECT 1 FROM users WHERE name=?',(r['email'],)).fetchone(): abort(409)
+   c.execute('INSERT INTO users VALUES (?,?)',(r['email'],generate_password_hash(f['password']))); c.execute('INSERT INTO profiles VALUES (?,?,?,?,?,1)',(r['email'],r['display'],r['role'],r['store'],r['dept'])); c.execute('INSERT INTO intake VALUES (?,?,?)',(r['email'],json.dumps(data),now())); session.clear(); session.update(user=r['email'],csrf=secrets.token_hex(24)); return redirect('/onboarding?lang='+lang)
+  session['invite_csrf']=secrets.token_hex(24)
+ return page('Bienvenido a MIAN' if es else 'Welcome to MIAN','''<a href="?lang=en">English</a> · <a href="?lang=es">Español</a><section>{{r.display}} · {{r.store}} · {{r.dept}}<form method="post"><input type="hidden" name="invite_csrf" value="{{session.invite_csrf}}">{% for x in fs %}<label>{{x[lang]}}</label><input name="{{x.key}}" {% if x.required %}required{% endif %}>{% endfor %}<label>{{'Contraseña' if es else 'Password'}}</label><input type="password" name="password" minlength="10" required><label>{{'Confirmar contraseña' if es else 'Confirm password'}}</label><input type="password" name="confirm" required><button>{{'Crear cuenta' if es else 'Create account'}}</button></form></section>''',r=r,fs=fs,lang=lang,es=es)
+ITEMS={'W-4':'Formulario W-4','I-9':'Formulario I-9','Food Handler':'Certificado de manipulador de alimentos','Sexual Harassment':'Prevención del acoso sexual','Handbook':'Manual del empleado'}
+@app.route('/setup',methods=['GET','POST'])
+def setup():
+ if user()['role']!='Admin': abort(403)
+ with db() as c:
+  if request.method=='POST':
+   if request.form.get('fields'):
+    try:
+     fs=json.loads(request.form['fields']); assert isinstance(fs,list) and len(fs)<=40 and all(re.fullmatch(r'[a-z][a-z0-9_]{0,39}',x['key']) and isinstance(x['en'],str) and isinstance(x['es'],str) and isinstance(x['required'],bool) and x['key'] not in ['password','confirm','invite_csrf','ssn'] for x in fs) and len({x['key'] for x in fs})==len(fs)
+    except Exception: abort(400,'Invalid field configuration')
+    c.execute("INSERT OR REPLACE INTO settings VALUES ('fields',?)",(json.dumps(fs),))
+   else:
+    kind=request.form.get('kind'); lang=request.form.get('lang'); f=request.files.get('pdf'); b=f.read() if f else b''
+    if kind not in ['W-4','I-9','Handbook'] or lang not in ['en','es'] or not b.startswith(b'%PDF-'): abort(400,'PDF required')
+    c.execute('INSERT INTO documents(kind,lang,content,stamp) VALUES (?,?,?,?)',(kind,lang,b,now()))
+   return redirect('/setup')
+  fs=fields(c); docs=c.execute('SELECT id,kind,lang,stamp FROM documents ORDER BY id DESC').fetchall()
+ return page('Onboarding Settings','''<section><h2>Form fields (JSON)</h2><form method="post">'''+TOKEN+'''<textarea name="fields" rows="14">{{fs}}</textarea><button>Save fields</button></form></section><section><h2>PDF templates</h2><form method="post" enctype="multipart/form-data">'''+TOKEN+'''<select name="kind"><option>W-4</option><option>I-9</option><option>Handbook</option></select><select name="lang"><option>en</option><option>es</option></select><input type="file" name="pdf" accept="application/pdf" required><button>Upload version</button></form>{% for d in docs %}<p><a href="/document/{{d.id}}">{{d.kind}} · {{d.lang}} · Version {{d.id}}</a></p>{% endfor %}</section>''',fs=json.dumps(fs,indent=2,ensure_ascii=False),docs=docs)
+@app.get('/document/<int:id>')
+def document(id):
+ with db() as c: r=c.execute('SELECT * FROM documents WHERE id=?',(id,)).fetchone()
+ if not r: abort(404)
+ return send_file(BytesIO(r['content']),mimetype='application/pdf',download_name=r['kind']+'.pdf',as_attachment=True)
+@app.route('/onboarding',methods=['GET','POST'])
+def onboarding():
+ u=user(); lang='es' if request.args.get('lang')=='es' else 'en'; es=lang=='es'
+ with db() as c:
+  if request.method=='POST':
+   kind=request.form.get('kind'); sig=request.form.get('signature','').strip()
+   if kind not in ITEMS or not sig or not request.form.get('ack'): abort(400)
+   if kind in ['W-4','I-9']: abort(400,'HR handles official forms outside this prototype')
+   doc=None; b=None
+   if kind=='Handbook':
+    doc=c.execute('SELECT id FROM documents WHERE kind=? AND lang=? ORDER BY id DESC LIMIT 1',(kind,lang)).fetchone()
+    if not doc or str(doc[0])!=request.form.get('document'): abort(409,'Handbook changed or missing')
+   else:
+    f=request.files.get('pdf'); b=f.read() if f else b''
+    if not b.startswith(b'%PDF-'): abort(400,'PDF certificate required')
+   c.execute('INSERT INTO submissions(user,kind,document,content,signature,status,stamp) VALUES (?,?,?,?,?,?,?)',(u['name'],kind,doc[0] if doc else None,b,sig,'Completed' if doc else 'Pending Review',now())); return redirect('/onboarding?lang='+lang)
+  info=c.execute('SELECT 1 FROM intake WHERE user=?',(u['name'],)).fetchone(); rows={k:c.execute('SELECT * FROM submissions WHERE user=? AND kind=? ORDER BY id DESC LIMIT 1',(u['name'],k)).fetchone() for k in ITEMS}; docs={k:c.execute('SELECT id FROM documents WHERE kind=? AND lang=? ORDER BY id DESC LIMIT 1',(k,'en' if k=='I-9' else lang)).fetchone() for k in ITEMS}
+ return page('Mi incorporación' if es else 'My Onboarding','''<a href="?lang=en">English</a> · <a href="?lang=es">Español</a><section>{{'Información del empleado' if es else 'Employee Information'}} · {{'Completed' if info else 'Pending'}}</section>{% for k,v in items.items() %}<section><h2>{{v if es else k}}</h2><p>{{rows[k].status if rows[k] else 'Pending'}}</p>{% if docs[k] %}<a href="/document/{{docs[k].id}}">{{'Abrir PDF' if es else 'Open PDF'}}</a>{% endif %}{% if k in ['W-4','I-9'] %}<p>{{'Contacte a recursos humanos' if es else 'Contact HR to complete official form securely.'}}</p>{% elif k!='Handbook' or docs[k] %}<form method="post" enctype="multipart/form-data">'''+TOKEN+'''<input type="hidden" name="kind" value="{{k}}">{% if k=='Handbook' %}<input type="hidden" name="document" value="{{docs[k].id}}">{% else %}<input type="file" name="pdf" accept="application/pdf" required>{% endif %}<label><input style="display:inline;width:auto" type="checkbox" name="ack" required>{{'Confirmo que la información es correcta' if es else 'I acknowledge and confirm this submission'}}</label><input name="signature" required placeholder="{{'Nombre completo / firma' if es else 'Full name / signature'}}"><button>{{'Firmar y enviar' if es else 'Sign & submit'}}</button></form>{% endif %}</section>{% endfor %}''',items=ITEMS,rows=rows,docs=docs,info=info,es=es)
+@app.route('/progress',methods=['GET','POST'])
+def progress():
+ u=manager()
+ with db() as c:
+  if request.method=='POST':
+   f=request.form; owner=c.execute('SELECT * FROM profiles WHERE name=?',(f.get('employee'),)).fetchone()
+   if not owner or owner['name']==u['name'] or (u['role']!='Admin' and owner['store']!=u['store']): abort(403)
+   k=f.get('kind')
+   if k in ['W-4','I-9'] and u['role']=='Admin': c.execute('INSERT INTO submissions(user,kind,status,stamp,reviewer) VALUES (?,?,?,?,?)',(owner['name'],k,'Completed',now(),u['name']))
+   elif k in ['Food Handler','Sexual Harassment']:
+    c.execute("UPDATE submissions SET status=?,reviewer=? WHERE id=(SELECT MAX(id) FROM submissions WHERE user=? AND kind=?) AND status='Pending Review'",('Completed' if f.get('action')=='approve' else 'Returned',u['name'],owner['name'],k))
+   else: abort(403)
+   return redirect('/progress')
+  people=c.execute("SELECT * FROM profiles WHERE role!='Admin'"+('' if u['role']=='Admin' else ' AND store=?'),() if u['role']=='Admin' else (u['store'],)).fetchall(); records=[]
+  for p in people:
+   statuses={k:c.execute('SELECT status,id FROM submissions WHERE user=? AND kind=? ORDER BY id DESC LIMIT 1',(p['name'],k)).fetchone() for k in ITEMS}; info=bool(c.execute('SELECT 1 FROM intake WHERE user=?',(p['name'],)).fetchone()); records.append((p,statuses,info))
+ return page('Onboarding Progress','''{% for p,ss,info in records %}<section><h2>{{p.display}} · {{p.store}}</h2><p>Employee Information: {{'Completed' if info else 'Pending'}}</p>{% for k,r in ss.items() %}<p>{{k}}: {{r.status if r else 'Pending'}} {% if r and k in ['Food Handler','Sexual Harassment'] %}<a href="/certificate/{{r.id}}">View certificate</a>{% endif %}</p>{% if (k in ['W-4','I-9'] and u.role=='Admin' and not r) or (k in ['Food Handler','Sexual Harassment'] and r and r.status=='Pending Review') %}<form method="post">'''+TOKEN+'''<input type="hidden" name="employee" value="{{p.name}}"><input type="hidden" name="kind" value="{{k}}"><button name="action" value="approve">{{'Confirm verified externally' if k in ['W-4','I-9'] else 'Approve'}}</button>{% if k not in ['W-4','I-9'] %}<button name="action" value="return">Return</button>{% endif %}</form>{% endif %}{% endfor %}</section>{% endfor %}''',records=records)
+@app.get('/certificate/<int:id>')
+def certificate(id):
+ u=user()
+ with db() as c: r=c.execute('SELECT s.*,p.store FROM submissions s JOIN profiles p ON s.user=p.name WHERE s.id=?',(id,)).fetchone()
+ if not r or r['kind'] not in ['Food Handler','Sexual Harassment'] or not r['content'] or not (r['user']==u['name'] or u['role']=='Admin' or (u['role']=='Store Lead' and u['store']==r['store'])): abort(403)
+ return send_file(BytesIO(r['content']),mimetype='application/pdf',as_attachment=True,download_name='certificate.pdf')
 if __name__=='__main__': app.run(host='0.0.0.0',port=int(os.getenv('PORT','8080')))
