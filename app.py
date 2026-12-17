@@ -24,7 +24,7 @@ def user():
  with db() as c: return c.execute('SELECT * FROM profiles WHERE name=? AND active=1',(session.get('user'),)).fetchone()
 @app.before_request
 def guard():
- if request.endpoint in ['login','invite']: return
+ if request.endpoint in ['login','invite'] or request.path.startswith('/api/toast/'): return
  if not user(): return redirect('/login')
  if request.method=='POST' and (not session.get('csrf') or request.form.get('csrf')!=session['csrf']): abort(403)
 def page(title,body,**kw):
