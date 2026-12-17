@@ -9,7 +9,7 @@ FIELDS = """
 {% for key,title in [('routing','Routing Number'),('account','Account Number')] %}
 {% for confirm in [false,true] %}
 <label>{{'Confirm ' if confirm else ''}}{{title}}
-<input name="{{'confirm_' if confirm else ''}}{{key}}" value="{{'' if confirm else d.get(key,'')}}" type="password" autocomplete="off" inputmode="numeric" required pattern="{{'[0-9]{9}' if key=='routing' else '[0-9]{4,17}'}}" data-number="{{key}}" {{'data-confirm' if confirm else ''}}>
+<input name="{{'confirm_' if confirm else ''}}{{key}}" value="{{'' if confirm else d.get(key,'')}}" type="text" autocomplete="off" spellcheck="false" inputmode="numeric" required pattern="{{'[0-9]{9}' if key=='routing' else '[0-9]{4,17}'}}" data-number="{{key}}" {{'data-confirm' if confirm else ''}}>
 <small>{{'Exactly 9 digits' if key=='routing' else '4–17 digits'}}</small></label>
 {% endfor %}{% endfor %}
 </div>

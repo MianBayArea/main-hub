@@ -66,6 +66,8 @@ def render(db, page, u, rows):
                 """select s.user,case when s.document=(select max(id) from documents where kind='Handbook' and lang=d.lang) then 'Signed' else 'Re-sign' end from submissions s join documents d on d.id=s.document where s.kind='Handbook' order by s.id"""
             )
         }
+        for pending in c.execute("select user from handbook_later where signed is null"):
+            handbook.setdefault(pending[0],"Pending signature")
     # Each cell stores (display text, link, sort key, visual state).
     result = []
     export_cells = {}

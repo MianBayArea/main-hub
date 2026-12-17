@@ -68,15 +68,18 @@ def register(app, db, page, now, enc, dec, cipher):
                 "select d.lang,d.id from submissions s join documents d on d.id=s.document where s.user=? and s.kind='Handbook' order by s.id desc limit 1",
                 (name,),
             ).fetchone()
-            if last:
+            deferred=c.execute("select lang from handbook_later where user=? and signed is null",(name,)).fetchone()
+            if last or deferred:
                 doc = c.execute(
                     "select id,lang from documents where kind='Handbook' and lang=? order by id desc limit 1",
-                    (last[0],),
+                    (last[0] if last else deferred[0],),
                 ).fetchone()
             else:
                 doc = c.execute(
                     "select id,lang from documents where kind='Handbook' order by id desc limit 1"
                 ).fetchone()
+            if deferred and not doc:
+                doc=c.execute("select id,lang from documents where kind='Handbook' order by id desc limit 1").fetchone()
             pending = (
                 c.execute(
                     """select count(*) from bank_payload b join deposit_requests d using(id)

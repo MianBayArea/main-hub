@@ -1,8 +1,16 @@
-# MIAN Operations V1.12.3 Full Upgrade
+# MIAN Operations V1.12.4 Full Upgrade
 
-2026-12-17 · 从 V1.12.2 升级 · Flask / SQLite / Railway
+2026-12-17 · 从 V1.12.3 升级 · Flask / SQLite / Railway
 
-## V1.12.3 使用说明
+## V1.12.4 手机端更新
+
+- 手机端点击日期栏打开日历，可直接切换年份和月份。点选日期立即写入并关闭，无需再次确认。桌面保留原生日期控件。时间和月份控件保持原样。
+- Employee Handbook 新增 “I will read and sign the Employee Handbook later.”。勾选后继续注册，签名和确认会清空。系统单独记录待签，不产生已签记录。HR → Employees 显示 Pending signature。已有手册时，员工可从首页提醒或 My Onboarding 补签最新版本。未发布时需等管理员发布后再签。其他必填项目仍须完成。
+- 入职和后续更改银行信息时，Routing Number、Account Number 及确认栏显示数字。原有双重输入、9 位路由号校验、加密存储与档案脱敏保留。请在个人设备上填写，避免屏幕共享。
+- 入职附件、证书续交和 Other Document 使用一个 Add File 入口，可选 Take Photo、Photo Library 或 Browse Files。支持 PDF、JPEG 和 PNG，单文件最多 10 MB。拍照取决于设备和浏览器权限。手册管理的上传仍限 PDF。
+- 从 V1.12.3 升级时保留原 Volume、DATA_DIR、密钥及其他 Railway Variables。备份后将 ZIP 内全部文件一并提交，包含新增 mobile.py。新增 handbook_later 表由程序启动时自动建立，现有签名不变，不需要重新发布表单。已打开的旧页面请在草稿保存后刷新。
+
+## V1.12.3 功能回顾
 
 ### HR → Employees
 
@@ -19,7 +27,7 @@
 
 ### Other Document
 
-- 升级首次启动时基于当前发布版创建新版本，补入可选 Photo ID 和 SSN Card 上传栏。只补缺少的项目，同时保留旧版和草稿内容。已打开的邀请仍用原版本，可在完成入职后补交。请在 Builder 核对是否需要这些资料和是否设为必填。
+- 首次安装 V1.12.3 时基于当前发布版创建新版本，补入可选 Photo ID 和 SSN Card 上传栏。只补缺少的项目，同时保留旧版和草稿内容。已打开的邀请仍用原版本，可在完成入职后补交。请在 Builder 核对是否需要这些资料和是否设为必填。
 - 员工本人通过 My Onboarding → Other Document 上传或查看；Admin 可在总表点击对应状态代传或查看。其他员工、其他门店及 Office Manager 无权查看他人证件。Store Lead 只看本店员工的提交状态。仅收集确有业务需要的证件，不要求在普通文本框填写 SSN。
 - 支持 JPEG、PNG 和 PDF。每份文件最多 10 MB，补交单次请求总计不超过 24 MB。新文件使用原 ONBOARDING_ENCRYPTION_KEY 加密，补交保留历史，查看及补交写入审计。上线前核对账号授权、留存与清理流程、HTTPS、备份及密钥访问。不要把真实文件放进代码仓库。
 - 部署时必须一并上传新增的 certificates.py、directory.py、identity_docs.py。数据库更新自动执行，原变量及挂载路径不变。请先备份。

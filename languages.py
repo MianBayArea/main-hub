@@ -12,7 +12,19 @@ main .pay-choice input[type=radio],#wizard .pay-choice input[type=radio]{margin:
 .bank-grid input,.bank-grid select{width:100%;margin-bottom:2px!important}
 @media(max-width:570px){.bank-grid{grid-template-columns:1fr}header span{width:100%;font-size:13px}header b{font-size:15px!important}header #ui-language{font-size:16px}}
 </style><select id="ui-language" aria-label="Language / 语言 / Idioma" translate="no"><option value="en">English</option><option value="zh-CN">简体中文</option><option value="es">Español</option></select>"""
-STRINGS = """Certificates|证书|Certificados
+STRINGS = """I will read and sign the Employee Handbook later.|我会稍后阅读并签署员工手册。|Leeré y firmaré el manual del empleado más tarde.
+You can sign later in My Onboarding.|之后可在“我的入职档案”中完成签署。|Puedes firmar después en Mi incorporación.
+Pending signature|待签署|Firma pendiente
+Take Photo|拍照|Tomar foto
+Photo Library|从相册选择|Fototeca
+Browse Files|浏览文件|Explorar archivos
+Select date|选择日期|Seleccionar fecha
+Year|年份|Año
+Clear|清除|Borrar
+Today|今天|Hoy
+Selected files|已选文件|Archivos seleccionados
+Choose a file first.|请先选择文件。|Selecciona un archivo primero.
+Certificates|证书|Certificados
 Expiration date|到期日期|Fecha de vencimiento
 Required when a certificate is attached.|上传证书后须填写到期日期。|Obligatorio si adjuntas un certificado.
 Other Document|其他证件|Otros documentos
@@ -458,7 +470,7 @@ Save Mapping|保存映射|Guardar asignación
 Manual Sync|手动同步|Sincronización manual
 Store Information & Resources|门店信息和资源|Información y recursos de la tienda
 I have reviewed and understood this item.|我已阅读并理解本项内容。|He leído y comprendido este punto."""
-CLIENT='<script src="/interface-v1122.js"></script>'
+CLIENT='<script src="/interface-v1124.js"></script>'
 catalog={en.lower():[zh,es] for en,zh,es in (line.split('|') for line in STRINGS.splitlines())}
 SCRIPT=r"""(()=>{
 const dict=DICTIONARY, picker=document.getElementById('ui-language');
@@ -515,3 +527,7 @@ picker.onchange=()=>{lang=picker.value;try{localStorage.setItem('mian-language',
 refresh();
 new MutationObserver(m=>{for(const change of m)for(const n of change.addedNodes)apply(n)}).observe(document.body,{subtree:true,childList:true});
 })();""".replace('DICTIONARY',json.dumps(catalog,ensure_ascii=False))
+
+from mobile import STYLE as MOBILE_STYLE, SCRIPT as MOBILE_SCRIPT
+SWITCH+=MOBILE_STYLE
+SCRIPT+=MOBILE_SCRIPT

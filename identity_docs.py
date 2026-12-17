@@ -134,6 +134,4 @@ DOCS = """<a href="{{'/people' if u.role=='Admin' else '/onboarding'}}">‹ Back
 {% for k in kinds %}<section><h2>{{k}}</h2>
 {% for f in files if f.kind==k %}<p>{{f.stamp}} · <a target="_blank" rel="noopener" href="/private-document/{{f.source}}/{{f.id}}">View</a></p>{% else %}<p>Missing</p>{% endfor %}
 <form method=post enctype="multipart/form-data"><input type=hidden name=csrf value="{{session.csrf}}"><input type=hidden name=kind value="{{k}}">
-<label>Add Photo<input type=file accept="image/jpeg,image/png" capture="environment" name=files></label>
-<label>Add File<input type=file multiple accept="image/jpeg,image/png,application/pdf" name=files></label>
-<button>Upload</button></form></section>{% endfor %}"""
+<div><input data-add-file type=file multiple accept="image/jpeg,image/png,application/pdf" name=files></div><button>Upload</button></form></section>{% endfor %}"""

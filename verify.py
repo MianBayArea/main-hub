@@ -216,7 +216,7 @@ with sync_playwright() as pw:
         executable_path=os.getenv("CHROMIUM", "/usr/bin/chromium"),
         args=["--no-sandbox"],
     )
-    p = browser.new_page(viewport={"width": 390, "height": 844})
+    p = browser.new_page(has_touch=True,viewport={"width": 390, "height": 844})
     p.set_default_timeout(4500)
     errors = []
     p.on("pageerror", lambda e: errors.append(str(e)))
@@ -236,14 +236,22 @@ with sync_playwright() as pw:
             print(p.locator("body").inner_text()[:600], errors)
             raise
 
+    def pick(name,value):
+        y,m,_=value.split('-')
+        p.locator('[name="'+name+'"] + .calendar-open').tap()
+        p.locator('dialog .monthbar select').first.select_option(str(int(m)-1))
+        p.locator('dialog .monthbar select').last.select_option(y)
+        p.locator('[data-day="'+value+'"]').tap()
+        assert field(name).input_value()==value
+        assert not p.locator('dialog[open]').count()
     p.goto(base + path)
+    pick('dob','1990-01-01')
     for k, v in dict(
         phone="1234567890",
         address="123 Test",
         city="Test",
         state="CA",
         zip="94000",
-        dob="1990-01-01",
         password="test-password",
         confirm_password="test-password",
     ).items():
@@ -262,6 +270,7 @@ with sync_playwright() as pw:
         "Checking",
         "Savings",
     ]
+    assert p.locator('input[data-number][type=text]').count()==4
     field("account_type").select_option("Checking")
     field("routing").fill("01234567")
     assert not field("routing").evaluate("e=>e.checkValidity()")
@@ -314,7 +323,15 @@ with sync_playwright() as pw:
             [file(n) for n in names]
         )
 
-    upload(0, ["one", "two"])
+    def choose(j,source,files):
+        p.locator('.mian-upload').nth(j).tap()
+        assert p.locator('dialog .source').count()==3
+        with p.expect_file_chooser() as fc:
+            p.locator('dialog button[data-source="'+str(source)+'"]').tap()
+        if source==0:assert fc.value.element.get_attribute('capture')=='environment'
+        fc.value.set_files(files)
+    assert not p.get_by_text("Add Photo",exact=True).count()
+    choose(0,2,[file('one'),file('two')])
     p.get_by_text("two.pdf", exact=True).wait_for()
     assert (
         p.request.get(base + p.locator(".attachment a").first.get_attribute("href"))
@@ -330,24 +347,41 @@ with sync_playwright() as pw:
     upload(2, ["four", "five"])
     nextstep("Training & Certificates")
     upload(0, ["safety"])
-    p.locator("[name=expiry_0]").fill("2031-04-30")
+    pick("expiry_0","2031-04-30")
     nextstep("Other Document")
-    upload(0, ["private-id"])
-    upload(1, ["private-ssn"])
+    choose(0,0,[dict(name='id.jpg',mimeType='image/jpeg',buffer=b'\xff\xd8\xffphoto')])
+    choose(1,1,[dict(name='ssn.png',mimeType='image/png',buffer=b'\x89PNG\r\n\x1a\ncard')])
     nextstep("Employee Handbook")
-    field("ack").check()
-    field("signature").fill("Sample Person")
+    field('signature').fill('discarded')
+    field('read_later').check()
+    assert field('signature').is_disabled() and field('signature').input_value()=='' 
     nextstep("Registration Successful")
     field("choice").select_option("yes")
     assert p.evaluate("document.documentElement.scrollWidth<=innerWidth")
-    for k, v in dict(day="2026-12-16", start="09:00", end="13:00", meal="none").items():
+    pick('day','2026-12-16')
+    for k, v in dict(start="09:00", end="13:00", meal="none").items():
         field(k).fill(v)
     p.get_by_text("Submit & Continue").click()
     p.wait_for_url(base + "/")
+    assert 'Signature required' in p.locator('body').inner_text()
+    with db() as c:
+        assert c.execute("select count(*) from submissions where kind='Handbook'").fetchone()[0]==0
+        assert c.execute("select count(*) from handbook_later where signed is null").fetchone()[0]==1
+    assert "Pending signature" in admin.get('/people').text
+    p.locator('a.notice[href*="onboarding"]').click()
+    field('ack').check()
+    field('signature').fill('Sample Person')
+    p.get_by_role('button',name='Sign & submit').click()
+    p.wait_for_load_state()
+    assert 'Signature required' not in p.locator('body').inner_text()
+    with db() as c:
+        assert c.execute('select signed from handbook_later').fetchone()[0]
+    print('PASS touch calendar, three file sources, defer, pending, then sign')
     p.goto(base + "/onboarding")
     assert "replaced.pdf" in p.locator("body").inner_text()
     p.goto(base + "/deposit")
     p.locator("[name=direct_deposit][value=yes]").check()
+    assert p.locator("input[data-number][type=text]").count()==4
     field("account_type").select_option("Savings")
     field("routing").fill("1234567890")
     assert not field("routing").evaluate("e=>e.checkValidity()")
@@ -644,7 +678,7 @@ for kind in ["Photo ID", "SSN Card"]:
         assert cl.get(otherdocs).status_code == 403
     for cl in (emp, admin):
         assert cl.get(otherdocs).status_code == 200
-        assert cl.get(file_path).data.startswith(b"%PDF")
+        assert cl.get(file_path).data.startswith((b'\xff', b'\x89PNG'))
 post(lead, otherdocs, 403, kind="Photo ID", files=pdf())
 post(
     emp,
@@ -719,3 +753,24 @@ assert person in admin.get("/people?cert=Expired&export=csv").text
 print(
     "PASS calendar month, leap year, correction, approval, pending renewal, history, employee and manager alerts"
 )
+
+# Deferring a non-final handbook must advance without satisfying later required fields.
+post(admin,url,config=json.dumps(short),action='publish')
+path=invite('deferred')
+guest=app.app.test_client()
+assert guest.get(path).status_code==200
+wiz(1, phone='1234567890',address='Example',city='Example',state='CA',zip='90000',dob='1991-01-01',password='test-password',confirm_password='test-password')
+wiz(2,400,lang='en',document=2)
+wiz(2,lang='en',document=2,read_later='yes',signature='Ignore me',ack='yes')
+assert 'Direct Deposit' in guest.get(path).text
+wiz(3,400,direct_deposit='no')
+wiz(3,direct_deposit='no',x_note='done')
+post(guest,'/first-hours',choice='no')
+with db() as c:
+    assert not c.execute("select 1 from submissions where user='deferred@example.org' and kind='Handbook'").fetchone()
+    assert c.execute("select count(*) from handbook_later where signed is null").fetchone()[0]==1
+post(admin,'/handbooks',lang='en',pdf=pdf())
+post(guest,'/onboarding',409,kind='Handbook',ack='yes',signature='Example',document=2)
+post(guest,'/onboarding',kind='Handbook',ack='yes',signature='Example',document=3)
+assert b'Signature required' not in guest.get('/').data
+print('PASS reordered defer, downstream validation and later signing latest edition')

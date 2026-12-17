@@ -16,6 +16,7 @@ def install(app, db, page, now, digest, active_stores):
         c.executescript(
             "CREATE TABLE IF NOT EXISTS wizard_versions(id INTEGER PRIMARY KEY, config TEXT NOT NULL, stamp TEXT); CREATE TABLE IF NOT EXISTS wizard_version_map(token TEXT PRIMARY KEY, version INTEGER); CREATE TABLE IF NOT EXISTS wizard_builder_draft(id INTEGER PRIMARY KEY, config TEXT);"
         )
+        c.execute("create table if not exists handbook_later(user text primary key,lang text,stamp text,signed text)")
         default = [
             {
                 "title": title,
@@ -243,6 +244,14 @@ def install(app, db, page, now, digest, active_stores):
                             d[k] = f[k].strip()[:500]
                     if f.get("_full") and "ack" not in f:
                         d.pop("ack", None)
+                if kind=="handbook" and (f.get("_full") or action=="next"):
+                    if f.get("read_later")=="yes":
+                        d["read_later"]="yes"
+                        d["lang"]="es" if f.get("lang")=="es" else "en"
+                        for field in ("signature","ack","document"):
+                            d.pop(field,None)
+                    else:
+                        d.pop("read_later",None)
                 dates = d.setdefault("_certificate_dates", {})
                 for j, name in enumerate(names):
                     if s["docs"][j].get("certificate") and "expiry_" + str(j) in f:
@@ -352,7 +361,7 @@ def install(app, db, page, now, digest, active_stores):
                     session["draft_auth"] = digest(hashed)
 
                 cfg = route(base, r, d)
-                if kind == "handbook":
+                if kind == "handbook" and not d.get("read_later"):
                     current = c.execute(
                         "select id from documents where kind='Handbook' and lang=? order by id desc limit 1",
                         (d.get("lang"),),
@@ -389,6 +398,8 @@ def install(app, db, page, now, digest, active_stores):
                 book = next(
                     (i + 1 for i, a in enumerate(cfg) if a["kind"] == "handbook"), None
                 )
+                if book and d.get("read_later")=="yes":
+                    keep.append("read_later")
                 if not book:
                     keep = [
                         k
@@ -397,7 +408,7 @@ def install(app, db, page, now, digest, active_stores):
                     ]
                 d = {k: v for k, v in d.items() if k in keep}
                 c.execute("update wizard set data=? where token=?", (enc(d), t))
-                if book:
+                if book and not d.get("read_later"):
                     doc = c.execute(
                         "SELECT id FROM documents WHERE kind='Handbook' AND lang=? ORDER BY id DESC LIMIT 1",
                         (d.get("lang", "en"),),
@@ -463,7 +474,9 @@ def install(app, db, page, now, digest, active_stores):
                                 "insert into cert_meta(sid,expires,source) values(?,?,'wizard')",
                                 (result.lastrowid, dates.get(k) or None),
                             )
-                if book:
+                if book and d.get("read_later"):
+                    c.execute("insert into handbook_later(user,lang,stamp) values(?,?,?)",(email,d["lang"],now()))
+                elif book:
                     c.execute(
                         "INSERT INTO submissions(user,kind,document,signature,status,stamp) VALUES (?,?,?,?,?,?)",
                         (email, "Handbook", doc[0], d["signature"], "Completed", now()),
@@ -681,7 +694,22 @@ TEMPLATE = (
 {% if step==1 %}{% if needs_password %}<h2>Create Your Account</h2><label>Password</label><input type="password" name="password" minlength="10" required autocomplete="new-password"><label>Confirm Password</label><input type="password" name="confirm_password" minlength="10" required autocomplete="new-password">{% endif %}{% elif s.kind=="deposit" %}<label>Direct deposit</label>{% for k in ['yes','no'] %}<label class="pay-choice"><input type="radio" required name="direct_deposit" value="{{k}}" {% if d.get('direct_deposit')==k %}checked{% endif %}>{{'Yes, I would like direct deposit.' if k=='yes' else 'No, I prefer to receive a paper check.'}}</label>{% endfor %}<fieldset id="bank">"""
     + FIELDS
     + """<label>Direct Deposit Signature<input name="dd_signature" autocomplete="off" value="{{d.get('dd_signature','')}}" required></label><label><input type="checkbox" required name="dd_ack" value="yes" {% if d.get('dd_ack') %}checked{% endif %}>I authorize voluntary direct deposit of my net pay.</label>{% endif %}
-{% for x in s.docs %}{% set k=x.name %}{% set idx=loop.index0 %}<div class="upload-row"><h2>{{k}} {{'*' if x.required else ''}}</h2>{% if x.certificate %}<label>Expiration date<input type=date name="expiry_{{idx}}" value="{{d.get('_certificate_dates',{}).get(k,'')}}"></label><small>Required when a certificate is attached.</small>{% endif %}{% if x.template %}<a href="/form-template/{{x.template}}">Download template</a>{% endif %}<div class="attachments">{% for f in docs if f.kind==k %}<div class="attachment"><a href="{{request.path}}/attachment/{{f.id}}" target="_blank" rel="noopener">{% if f.filename.lower().endswith(('.jpg','.jpeg','.png')) %}<img src="{{request.path}}/attachment/{{f.id}}" alt="Photo">{% else %}PDF / File{% endif %}</a><span>{{f.filename}}</span><a href="{{request.path}}/attachment/{{f.id}}" target="_blank" rel="noopener">View</a><label class="upload-action">Replace<input type="file" data-replace="{{f.id}}" accept="application/pdf,image/jpeg,image/png"></label><button type="button" class="secondary" data-delete="{{f.id}}">Delete</button></div>{% endfor %}</div><label class="upload-action">Add Photo<input type="file" name="upload_{{idx}}" accept="image/jpeg,image/png" capture="environment"></label><label class="upload-action">Add File<input type="file" name="upload_{{idx}}" accept="application/pdf,image/jpeg,image/png" multiple></label></div>{% endfor %}{% if s.kind=='deposit' %}</fieldset><script>function toggle(){const bank=document.getElementById("bank");bank.hidden=document.querySelector('input[name=direct_deposit]:checked')?.value!='yes';bank.disabled=bank.hidden}document.querySelectorAll('input[name=direct_deposit]').forEach(x=>x.addEventListener('change',toggle));toggle()</script>{% elif s.kind=='handbook' %}<small>Handbook language</small> <a href="?lang=en">English</a> · <a href="?lang=es">Español</a><input type="hidden" name="lang" value="{{lang}}">{% if doc %}<input type="hidden" name="document" value="{{doc[0]}}"><iframe title="Handbook" src="{{"/document" if preview else request.path+"/handbook"}}/{{doc[0]}}" style="width:100%;height:420px;border:1px solid #ddd"></iframe><p><a href="{{"/document" if preview else request.path+"/handbook"}}/{{doc[0]}}" target="_blank">Open PDF</a></p><label><input type="checkbox" name="ack" required value="yes" {% if d.get('ack') %}checked{% endif %}>I acknowledge receipt and reading of the handbook.</label><label>Electronic signature</label><input name="signature" required value="{{d.get('signature','')}}"><label>Date</label><input readonly value="{{today}}">{% else %}<p>Administrator must publish a handbook first.</p>{% endif %}{% endif %}</section>{% if preview %}</form>{% else %}<p id="save-status" role="status">Draft restored</p><div class="nav-actions">{% if step>1 %}<button class="secondary" name="action" value="back" formnovalidate>Back</button>{% endif %}<button name="action" value="next" {% if s.kind=='handbook' and not doc %}disabled{% endif %}>{{'Complete Registration' if step==cfg|length else 'Save & Continue'}}</button></div></form><script>const form=document.getElementById('wizard'),status=document.getElementById('save-status');let timer,queue=Promise.resolve(),busy=false,failed=false;
+{% for x in s.docs %}{% set k=x.name %}{% set idx=loop.index0 %}<div class="upload-row"><h2>{{k}} {{'*' if x.required else ''}}</h2>{% if x.certificate %}<label>Expiration date<input type=date name="expiry_{{idx}}" value="{{d.get('_certificate_dates',{}).get(k,'')}}"></label><small>Required when a certificate is attached.</small>{% endif %}{% if x.template %}<a href="/form-template/{{x.template}}">Download template</a>{% endif %}<div class="attachments">{% for f in docs if f.kind==k %}<div class="attachment"><a href="{{request.path}}/attachment/{{f.id}}" target="_blank" rel="noopener">{% if f.filename.lower().endswith(('.jpg','.jpeg','.png')) %}<img src="{{request.path}}/attachment/{{f.id}}" alt="Photo">{% else %}PDF / File{% endif %}</a><span>{{f.filename}}</span><a href="{{request.path}}/attachment/{{f.id}}" target="_blank" rel="noopener">View</a><label class="upload-action">Replace<input type="file" data-replace="{{f.id}}" accept="application/pdf,image/jpeg,image/png"></label><button type="button" class="secondary" data-delete="{{f.id}}">Delete</button></div>{% endfor %}</div><div><input data-add-file type="file" name="upload_{{idx}}" accept="application/pdf,image/jpeg,image/png" multiple></div></div>{% endfor %}{% if s.kind=='deposit' %}</fieldset><script>function toggle(){const bank=document.getElementById("bank");bank.hidden=document.querySelector('input[name=direct_deposit]:checked')?.value!='yes';bank.disabled=bank.hidden}document.querySelectorAll('input[name=direct_deposit]').forEach(x=>x.addEventListener('change',toggle));toggle()</script>{% elif s.kind=='handbook' %}<small>Handbook language</small> <a href="?lang=en">English</a> · <a href="?lang=es">Español</a><input type="hidden" name="lang" value="{{lang}}">
+<label class="defer-book"><input type="checkbox" value="yes" name="read_later" {% if d.get('read_later') %}checked{% endif %}><span>I will read and sign the Employee Handbook later.</span></label>
+<small>You can sign later in My Onboarding.</small>
+{% if doc %}<input type="hidden" name="document" value="{{doc[0]}}"><iframe title="Handbook" src="{{"/document" if preview else request.path+"/handbook"}}/{{doc[0]}}" style="width:100%;height:420px;border:1px solid #ddd"></iframe><p><a href="{{"/document" if preview else request.path+"/handbook"}}/{{doc[0]}}" target="_blank">Open PDF</a></p><fieldset id="sign-now"><label><input type="checkbox" name="ack" required value="yes" {% if d.get('ack') %}checked{% endif %}>I acknowledge receipt and reading of the handbook.</label><label>Electronic signature</label><input name="signature" required value="{{d.get('signature','')}}"><label>Date</label><input readonly value="{{today}}"></fieldset>{% else %}<p>Administrator must publish a handbook first.</p>{% endif %}
+<script>
+(()=>{
+const later=document.querySelector('[name=read_later]'),nowBox=document.getElementById('sign-now');
+function syncLater(){
+ if(nowBox){
+ nowBox.disabled=later.checked;
+ if(later.checked){nowBox.querySelector('[name=ack]').checked=false;nowBox.querySelector('[name=signature]').value=''}
+ }else later.required=true;
+}
+later.addEventListener('input',syncLater);syncLater();
+})();
+</script>{% endif %}</section>{% if preview %}</form>{% else %}<p id="save-status" role="status">Draft restored</p><div class="nav-actions">{% if step>1 %}<button class="secondary" name="action" value="back" formnovalidate>Back</button>{% endif %}<button name="action" value="next" >{{'Complete Registration' if step==cfg|length else 'Save & Continue'}}</button></div></form><script>const form=document.getElementById('wizard'),status=document.getElementById('save-status');let timer,queue=Promise.resolve(),busy=false,failed=false;
 function data(){
  const fd=new FormData(form);
  for(const el of form.querySelectorAll('input[type=file]'))if(el.name)fd.delete(el.name);
