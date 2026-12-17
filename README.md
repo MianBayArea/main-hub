@@ -28,3 +28,6 @@ Upload all files. Back up persistent DATA_DIR first. Set stable SECRET_KEY and O
 
 ## V1.9.1
 First invitation opens Personal Information; password created at bottom on Continue. Same session resumes draft; other sessions require password after creation. Before password creation a different session resets the unprotected draft to invitation defaults. Password excluded from autosave. Syntax checked only; Flask/browser tests unavailable. Test data only.
+
+## V1.10.0 UI test increment
+Compact onboarding fields, responsive grid, compact camera/file controls, handbook route guard correction and invalid Fernet key diagnostic. No schema changes. Dynamic builder, file previews/deletion, and full browser tests are not implemented. Retain existing encryption key. Test with dummy data only.
