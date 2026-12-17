@@ -10,3 +10,6 @@ V1.8.3: Finance reports, Settings integrations, four-store migration, text fact 
 
 ## V1.8.4 Employee Records
 Employee directory remains at HR > Employees. Profile tabs, persistent employee ID, personal and job details, audit events, and admin-only compensation/disciplinary/performance notes. Existing onboarding, training and punch records are linked by username. Additive SQLite migration. Back up the database before deployment. Cross-store HR authorization and file attachments are not implemented; delivery access remains separate. Compensation is notes only, not payroll calculations. Python and static Jinja template parsing checked; Flask runtime unavailable in this environment.
+
+## V1.8.5
+Redesigned existing employee form. Login optional; accountless records cannot yet be activated later. Additional store access applies to delivery notes only. Hourly rate is an admin-only note. Python compilation passed; Flask runtime unavailable locally. Back up database before deployment.
