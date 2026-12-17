@@ -22,3 +22,6 @@ Onboarding Invitations UI: labeled fields, responsive cards, explicit validity d
 
 ## V1.8.8 — Invitation sharing
 SMS and email open the device's messaging apps; manual sending is required. Email remains required for login. Phone is required for SMS/Both and is not stored. Copy/share available immediately after creation. Raw tokens are not retained; history supports regeneration (revokes old link, new 7-day validity), not retrieval of the original link. No database schema changes. No delivery/open tracking added. Python syntax checked; Flask and device/browser testing not performed.
+
+## V1.9.0 TEST ONLY
+Upload all files. Back up persistent DATA_DIR first. Set stable SECRET_KEY and ONBOARDING_ENCRYPTION_KEY (Fernet URL-safe base64 32-byte key, generated securely); do not rotate or lose key. Publish handbook before testing. Use fictional data only: production security review, identity verification, complete Spanish translation, certificate follow-up, payroll integration and browser tests are outstanding. Admin file review at /hr/onboarding-files. Existing deposit module remains demo; new bank data encrypted in wizard draft, not available in payroll UI. Resume password is account password. No automatic migration of revoked invitation drafts. Toast bridge preserved unchanged. Python compile only.
