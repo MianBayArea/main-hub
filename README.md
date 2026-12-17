@@ -13,3 +13,6 @@ Employee directory remains at HR > Employees. Profile tabs, persistent employee 
 
 ## V1.8.5
 Redesigned existing employee form. Login optional; accountless records cannot yet be activated later. Additional store access applies to delivery notes only. Hourly rate is an admin-only note. Python compilation passed; Flask runtime unavailable locally. Back up database before deployment.
+
+## V1.8.6
+Scoped Add Existing Employee layout: two columns on desktop, one on mobile, separate cards and consistent fields. No database or POST logic changes. Browser/runtime verification not performed.
