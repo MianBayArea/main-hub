@@ -1,0 +1,179 @@
+"""Toast Standard API bridge for main-hub (Flask blueprint, stdlib only).
+
+Drop into main-hub and register:
+    from toast_bridge import toast_bp
+    app.register_blueprint(toast_bp)
+
+Railway env vars (William fills these in the Railway dashboard; never in chat):
+    TOAST_CLIENT_ID, TOAST_CLIENT_SECRET
+    TOAST_GUID_BV            (add TOAST_GUID_MP / TOAST_GUID_CU when unlocked)
+    DASHBOARD_TOKEN          (any long random string; protects this endpoint)
+
+Endpoint:
+    GET /api/toast/today?date=YYYY-MM-DD   (date optional, default today PT)
+    Header: Authorization: Bearer <DASHBOARD_TOKEN>
+
+Returns per-store aggregates. Cash and net-sales components are returned
+separately on purpose: the first BV run must be calibrated against Toast
+Web Sales Summary (net sales / Total cash) for the same business date
+before the Dashboard trusts a single derived number.
+"""
+import hmac
+import json
+import os
+import urllib.error
+import urllib.parse
+import urllib.request
+from collections import defaultdict
+from datetime import datetime, timezone
+from zoneinfo import ZoneInfo
+
+from flask import Blueprint, jsonify, request
+
+toast_bp = Blueprint("toast_bridge", __name__)
+BASE = "https://ws-api.toasttab.com"
+PT = ZoneInfo("America/Los_Angeles")
+_token_cache = {"value": None, "expires_at": 0}
+
+
+def _toast_token():
+    now = datetime.now(timezone.utc).timestamp()
+    if _token_cache["value"] and now < _token_cache["expires_at"] - 60:
+        return _token_cache["value"]
+    body = json.dumps({
+        "clientId": os.environ["TOAST_CLIENT_ID"],
+        "clientSecret": os.environ["TOAST_CLIENT_SECRET"],
+        "userAccessType": "TOAST_MACHINE_CLIENT",
+    }).encode()
+    req = urllib.request.Request(
+        BASE + "/authentication/v1/authentication/login", data=body,
+        headers={"Content-Type": "application/json"}, method="POST")
+    with urllib.request.urlopen(req, timeout=30) as resp:
+        data = json.load(resp)
+    token = data["token"]
+    _token_cache["value"] = token["accessToken"]
+    _token_cache["expires_at"] = now + int(token.get("expiresIn", 1800))
+    return _token_cache["value"]
+
+
+def _get(path, guid, params):
+    url = BASE + path + "?" + urllib.parse.urlencode(params)
+    req = urllib.request.Request(url, headers={
+        "Authorization": "Bearer " + _toast_token(),
+        "Toast-Restaurant-External-ID": guid,
+    })
+    with urllib.request.urlopen(req, timeout=60) as resp:
+        return json.load(resp)
+
+
+def _parse_dt(s):
+    if not s:
+        return None
+    return datetime.strptime(s, "%Y-%m-%dT%H:%M:%S.%f%z")
+
+
+def aggregate_orders(orders):
+    net = gross = tax = tips = cash_payments = 0.0
+    count = 0
+    for order in orders or []:
+        if order.get("voided") or order.get("deleted"):
+            continue
+        count += 1
+        for check in order.get("checks") or []:
+            if check.get("voided") or check.get("deleted"):
+                continue
+            total = float(check.get("totalAmount") or 0)
+            tax_amt = float(check.get("taxAmount") or 0)
+            tip_amt = float(check.get("tipAmount") or 0)
+            gross += total
+            tax += tax_amt
+            tips += tip_amt
+            net += total - tax_amt - tip_amt
+            for pay in check.get("payments") or []:
+                if pay.get("type") == "CASH" and not pay.get("voided"):
+                    cash_payments += float(pay.get("amount") or 0)
+    return {"orders": count, "net_sales_est": round(net, 2),
+            "gross_checks": round(gross, 2), "tax": round(tax, 2),
+            "tips": round(tips, 2), "cash_payments": round(cash_payments, 2)}
+
+
+def aggregate_cash(entries):
+    by_type = defaultdict(float)
+    for e in entries or []:
+        by_type[e.get("type") or "UNKNOWN"] += float(e.get("amount") or 0)
+    excl_collected = sum(v for k, v in by_type.items() if k != "CASH_COLLECTED")
+    return {"entries_by_type": {k: round(v, 2) for k, v in by_type.items()},
+            "entries_excl_collected": round(excl_collected, 2)}
+
+
+def aggregate_labor(entries, now=None):
+    """Combine one person's punches before judging OT (William's rule)."""
+    now = now or datetime.now(timezone.utc)
+    people = {}
+    for e in entries or []:
+        if e.get("deleted"):
+            continue
+        emp = (e.get("employeeReference") or {}).get("guid") or "unknown"
+        p = people.setdefault(emp, {"hours": 0.0, "punches": 0,
+                                    "open_since": None, "zero_hour": 0})
+        p["punches"] += 1
+        start, end = _parse_dt(e.get("inDate")), _parse_dt(e.get("outDate"))
+        if start and end:
+            hrs = (end - start).total_seconds() / 3600
+            for b in e.get("breaks") or []:
+                if not b.get("paid"):
+                    bs, be = _parse_dt(b.get("inDate")), _parse_dt(b.get("outDate"))
+                    if bs and be:
+                        hrs -= (be - bs).total_seconds() / 3600
+            p["hours"] += max(hrs, 0)
+            if hrs <= 0:
+                p["zero_hour"] += 1
+        elif start:
+            p["open_since"] = start
+            p["hours"] += max((now - start).total_seconds() / 3600, 0)
+    ot = [{"employee_guid": g, "hours": round(p["hours"], 2),
+           "ot_hours": round(p["hours"] - 8, 2)}
+          for g, p in people.items() if p["hours"] > 8]
+    open_punches = [{"employee_guid": g,
+                     "clocked_in_pt": p["open_since"].astimezone(PT).isoformat(),
+                     "hours_so_far": round(p["hours"], 2)}
+                    for g, p in people.items() if p["open_since"]]
+    return {"clocked_in_people": len(people), "ot_people": len(ot),
+            "ot_hours": round(sum(o["ot_hours"] for o in ot), 2),
+            "ot": ot, "still_clocked_in": open_punches,
+            "zero_hour_entries": sum(p["zero_hour"] for p in people.values())}
+
+
+def store_summary(guid, business_date):
+    orders = _get("/orders/v2/ordersBulk", guid, {"businessDate": business_date})
+    cash = _get("/cashmgmt/v1/entries", guid, {"businessDate": business_date})
+    labor = _get("/labor/v1/timeEntries", guid, {"businessDate": business_date})
+    summary = aggregate_orders(orders)
+    summary.update(aggregate_cash(cash))
+    summary["expected_cash_est"] = round(
+        summary["cash_payments"] + summary["entries_excl_collected"], 2)
+    summary.update(aggregate_labor(labor))
+    return summary
+
+
+@toast_bp.route("/api/toast/today")
+def toast_today():
+    expected = os.environ.get("DASHBOARD_TOKEN", "")
+    supplied = request.headers.get("Authorization", "").removeprefix("Bearer ")
+    if not expected or not hmac.compare_digest(supplied, expected):
+        return jsonify({"error": "unauthorized"}), 401
+    date_str = request.args.get("date") or datetime.now(PT).strftime("%Y-%m-%d")
+    business_date = date_str.replace("-", "")
+    stores = {}
+    for code in ("BV", "MP", "CU"):
+        guid = os.environ.get(f"TOAST_GUID_{code}")
+        if not guid:
+            stores[code] = {"status": "not_configured"}
+            continue
+        try:
+            stores[code] = store_summary(guid, business_date)
+        except urllib.error.HTTPError as exc:
+            stores[code] = {"status": "error", "http": exc.code}
+        except Exception as exc:  # keep other stores usable
+            stores[code] = {"status": "error", "detail": type(exc).__name__}
+    return jsonify({"business_date": business_date, "stores": stores})

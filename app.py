@@ -3,6 +3,11 @@ from flask import Flask, request, session, redirect, abort, render_template_stri
 from werkzeug.security import generate_password_hash, check_password_hash
 app=Flask(__name__); app.secret_key=os.getenv('SECRET_KEY') or secrets.token_hex(32)
 app.config.update(MAX_CONTENT_LENGTH=1024*1024,SESSION_COOKIE_HTTPONLY=True,SESSION_COOKIE_SAMESITE='Lax')
+try:
+    from toast_bridge import toast_bp as _toast_bp
+    app.register_blueprint(_toast_bp)
+except Exception as _toast_err:
+    print('toast_bridge disabled:', _toast_err)
 ROOT=os.getenv('DATA_DIR',os.path.dirname(__file__)); os.makedirs(ROOT,exist_ok=True)
 STORES=['Mian Cupertino','Mian Milpitas','Mian Santa Clara','Bloom & Vine MTV']
 def db():
