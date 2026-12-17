@@ -74,6 +74,10 @@ def _parse_dt(s):
 
 def aggregate_orders(orders):
     net = gross = tax = tips = cash_payments = 0.0
+    check_discounts = selection_discounts = 0.0
+    selections_gross = selections_voided = deferred = 0.0
+    refunds = amount_due = 0.0
+    payments_by_type = defaultdict(float)
     count = 0
     for order in orders or []:
         if order.get("voided") or order.get("deleted"):
@@ -89,12 +93,41 @@ def aggregate_orders(orders):
             tax += tax_amt
             tips += tip_amt
             net += total - tax_amt - tip_amt
+            amount_due += float(check.get("amountDue") or 0)
+            for disc in check.get("appliedDiscounts") or []:
+                check_discounts += float(disc.get("discountAmount") or 0)
+            for sel in check.get("selections") or []:
+                amt = float(sel.get("price") or 0) * float(sel.get("quantity") or 0)
+                if sel.get("voided"):
+                    selections_voided += amt
+                    continue
+                selections_gross += amt
+                if sel.get("deferred"):
+                    deferred += amt
+                for disc in sel.get("appliedDiscounts") or []:
+                    selection_discounts += float(disc.get("discountAmount") or 0)
             for pay in check.get("payments") or []:
-                if pay.get("type") == "CASH" and not pay.get("voided"):
-                    cash_payments += float(pay.get("amount") or 0)
+                if pay.get("voided"):
+                    continue
+                amt = float(pay.get("amount") or 0)
+                payments_by_type[pay.get("type") or "UNKNOWN"] += amt
+                if pay.get("type") == "CASH":
+                    cash_payments += amt
+                if pay.get("refundStatus"):
+                    refunds += amt
     return {"orders": count, "net_sales_est": round(net, 2),
+            "net_sales_est_v2": round(net - check_discounts, 2),
             "gross_checks": round(gross, 2), "tax": round(tax, 2),
-            "tips": round(tips, 2), "cash_payments": round(cash_payments, 2)}
+            "tips": round(tips, 2), "cash_payments": round(cash_payments, 2),
+            "check_discounts": round(check_discounts, 2),
+            "selection_discounts": round(selection_discounts, 2),
+            "selections_gross": round(selections_gross, 2),
+            "selections_voided_amount": round(selections_voided, 2),
+            "deferred_amount": round(deferred, 2),
+            "refunds": round(refunds, 2),
+            "amount_due": round(amount_due, 2),
+            "payments_by_type": {k: round(v, 2)
+                                  for k, v in payments_by_type.items()}}
 
 
 def aggregate_cash(entries):
