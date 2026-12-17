@@ -323,7 +323,7 @@ def payroll():
  return page('Payroll — Demo Direct Deposit','''{% for r in rows %}<section><b>{{r.display}} · {{r.store}}</b><p>{{r.status}} · {{r.bank}} · •••• {{r.last4}}</p><p>{{r.signature}} · {{r.stamp}}</p>{% if r.status in ['Pending Review','Approved'] %}<form method="post">'''+TOKEN+'''<input type="hidden" name="id" value="{{r.id}}">{% if r.status=='Pending Review' %}<button name="action" value="Approved">Approve</button> <button name="action" value="Returned">Return</button>{% else %}<button name="action" value="Active">Mark demo active</button>{% endif %}</form>{% endif %}</section>{% endfor %}''',rows=rows)
 def management_menus(u):
  admin=u['role']=='Admin'
- result=[('HR',[('/people','Employees'),('/hr/onboarding','Onboarding'),('/hr/time-clock','Time Clock Correction')]+([('/courses','Training & Certificates'),('/handbooks','Employee Handbook')] if admin else [])),('Operations',[('/operations/delivery','Delivery Notes')]),('Inventory',[])]
+ result=[('HR',[('/people','Employees'),('/hr/onboarding','Onboarding'),('/hr/time-clock','Time Clock Correction')]+([('/courses','Training & Certificates'),('/handbooks','Employee Handbook')] if admin else [])),('Operations',[('/operations/delivery','Delivery Notes'),('/operations/sales','Sales Report'),('/operations/product-mix','Product Mix')]),('Inventory',[])]
  if admin: result.append(('Finance',[('/payroll','Payroll & Direct Deposit')]))
  return result
 @app.get('/module/<name>')
@@ -516,9 +516,12 @@ def workspace(name):
  tasks={'hr':[('Time clock actions',pending_punch,'/review'),('Certificate reviews',[r for r in certs if r['status']=='Pending Review'],'/progress')],'operations':[('Delivery reviews',[r for r in deliveries if r['status']!='Approved' and delivery_manager(u)],'/delivery')],'finance':[('Direct deposit actions',[r for r in deposits if r['status'] in ('Pending Review','Approved')],'/payroll')],'inventory':[]}
  monthly=[r for r in deliveries if monthof(r['day'])]
  metrics={'hr':[('Active employees (current)',sum(p['active']==1 for p in people)),('Incomplete onboarding (current)',pending_onboard),('Invitations with hire date in month',sum(monthof(r['hire']) for r in invites)),('Time clock requests in month',sum(monthof(r['day']) for r in punches))],'operations':[('Delivery notes',len(monthly)),('Net purchases','$%.2f'%(sum(r['amount']-r['refund'] for r in monthly)/100)),('Pending review in month',sum(r['status']!='Approved' for r in monthly))],'inventory':[('Inventory counts','—'),('Transfers','—')],'finance':[('Direct deposit requests in month',sum(monthof(r['stamp']) for r in deposits)),('Supplier invoices','—')]}
+ with db() as c:
+  sales=[r for r in c.execute('SELECT * FROM toast_daily WHERE day LIKE ?',(month+'%',)) if scoped(r)]
+ metrics['operations'].append(('Toast check amounts (preliminary)', '$%.2f'%(sum(r['net'] for r in sales)/100) if sales else 'Not synced'))
  groups=list(menus) if name=='dashboard' else [name]
  todo=[(label,len(rows),url) for g in groups for label,rows,url in tasks[g] if rows]
- return page('Dashboard' if name=='dashboard' else ('Human Resources' if name=='hr' else name.title())+' Dashboard','''<form method="get" class="dashfilters"><label>Month<input type="month" name="month" value="{{month}}"></label><label>Store<select name="store"><option value="">All accessible stores</option>{% for s in scope %}<option {% if s==store %}selected{% endif %}>{{s}}</option>{% endfor %}</select></label><button>Apply</button></form><section class="actions"><h2>Today's Work Queue</h2><p class="muted">{{today}} · Open actions, including backlog. Due-date tracking not configured.</p>{% for label,count,url in todo %}<a href="{{url}}">{{label}} <span>{{count}} ›</span></a>{% else %}<p>No open actions in supported workflows.</p>{% endfor %}</section><h2>Monthly Overview</h2>{% for g in groups %}<section>{% if name=='dashboard' %}<h2><a href="/module/{{g}}">{{g|upper if g=='hr' else g|title}} ›</a></h2>{% endif %}<div class="grid">{% for label,value in metrics[g] %}<div><small>{{label}}</small><div class="metric">{{value}}</div></div>{% endfor %}</div></section>{% endfor %}{% if name!='dashboard' %}<h2>Management</h2>{% for url,label in menus[name] %}<a class="overview-card" href="{{url}}">{{label}}<span class="arrow">›</span></a>{% else %}<section>Coming Soon</section>{% endfor %}{% endif %}''',month=month,store=store,scope=scope,today=today,todo=todo,groups=groups,metrics=metrics,name=name,menus=menus)
+ return page('Dashboard' if name=='dashboard' else ('Human Resources' if name=='hr' else name.title())+' Dashboard','''<form method="get" class="dashfilters"><label>Month<input type="month" name="month" value="{{month}}"></label><label>Store<select name="store"><option value="">All accessible stores</option>{% for s in scope %}<option {% if s==store %}selected{% endif %}>{{s}}</option>{% endfor %}</select></label><button>Apply</button></form><section class="actions"><h2>Today's Work Queue</h2><p class="muted">{{today}} · Open actions, including backlog. Due-date tracking not configured.</p>{% for label,count,url in todo %}<a href="{{url}}">{{label}} <span>{{count}} ›</span></a>{% else %}<p>No open actions in supported workflows.</p>{% endfor %}</section><h2>Monthly Overview</h2>{% for g in groups %}<section>{% if name=='dashboard' %}<h2><a href="/module/{{g}}">{{g|upper if g=='hr' else g|title}} ›</a></h2>{% endif %}<div class="grid">{% for label,value in metrics[g] %}<div><small>{{label}}</small><div class="metric">{{value}}</div></div>{% endfor %}</div></section>{% endfor %}{% if name!='dashboard' %}<h2>Management</h2>{% if name=='operations' and u.role=='Admin' %}<a class="overview-card" href="/toast/settings">Toast Integration ›</a>{% endif %}{% for url,label in menus[name] %}<a class="overview-card" href="{{url}}">{{label}}<span class="arrow">›</span></a>{% else %}<section>Coming Soon</section>{% endfor %}{% endif %}''',month=month,store=store,scope=scope,today=today,todo=todo,groups=groups,metrics=metrics,name=name,menus=menus)
 @app.get('/hr/onboarding')
 @app.get('/hr/time-clock')
 @app.get('/operations/delivery')
@@ -528,4 +531,92 @@ def feature_hub():
  elif path=='/hr/time-clock': title='Time Clock Correction'; parent='hr'; links=[('/review','Review & History'),('/punch','My Requests')]
  else: title='Delivery Notes'; parent='operations'; links=[('/delivery','Monthly Overview & Records'),('/delivery/new','New Delivery Note')]+([('/delivery/suppliers','Suppliers'),('/delivery/access','Store Access')] if admin else [])
  return page(title,'''<a href="/module/{{parent}}">‹ Back to {{parent|title}} Dashboard</a>{% for url,label in links %}<a class="overview-card" href="{{url}}">{{label}}<span class="arrow">›</span></a>{% endfor %}''',parent=parent,links=links)
+# V1.8: read-only Toast integration, aggregate-only persistence.
+import json, urllib.request, urllib.parse, csv, io
+from flask import Response
+from decimal import Decimal, ROUND_HALF_UP
+with db() as c:
+ c.executescript('''CREATE TABLE IF NOT EXISTS toast_mapping(store TEXT PRIMARY KEY,guid TEXT UNIQUE NOT NULL); CREATE TABLE IF NOT EXISTS toast_daily(store TEXT,day TEXT,net INTEGER,tax INTEGER,tips INTEGER,orders INTEGER,items TEXT,stamp TEXT,PRIMARY KEY(store,day));''')
+def toast_request(path,token=None,payload=None,guid=None):
+ base=os.environ.get('TOAST_API_BASE_URL','https://ws-api.toasttab.com').rstrip('/')
+ if urllib.parse.urlparse(base).scheme!='https' or not urllib.parse.urlparse(base).hostname.endswith('.toasttab.com'): raise ValueError('Invalid Toast API host')
+ headers={'Accept':'application/json'}
+ if token: headers['Authorization']='Bearer '+token
+ if guid: headers['Toast-Restaurant-External-ID']=guid
+ if payload is not None: headers['Content-Type']='application/json'
+ req=urllib.request.Request(base+path,data=json.dumps(payload).encode() if payload is not None else None,headers=headers)
+ with urllib.request.urlopen(req,timeout=15) as r: return json.load(r)
+def toast_token():
+ return toast_request('/authentication/v1/authentication/login',payload={'clientId':os.environ['TOAST_CLIENT_ID'],'clientSecret':os.environ['TOAST_CLIENT_SECRET'],'userAccessType':'TOAST_MACHINE_CLIENT'})['token']['accessToken']
+def toast_money(v): return int((Decimal(str(v or 0))*100).quantize(Decimal('1'),rounding=ROUND_HALF_UP))
+def toast_aggregate(orders):
+ net=tax=tips=count=0; items={}
+ for order in orders:
+  if order.get('voided') or order.get('deleted'): continue
+  valid=False
+  for check in order.get('checks',[]):
+   if check.get('voided') or check.get('deleted'): continue
+   valid=True; net+=toast_money(check.get('amount')); tax+=toast_money(check.get('taxAmount'))
+   for p in check.get('payments',[]):
+    if p.get('paymentStatus') in ('VOIDED','DENIED','ERROR'): continue
+    tips+=toast_money(p.get('tipAmount'))
+   for s in check.get('selections',[]):
+    if s.get('voided') or s.get('deleted'): continue
+    name=s.get('displayName') or 'Unnamed item'; key=(s.get('item') or {}).get('guid') or name
+    x=items.setdefault(key,[name,0,0]); x[1]+=float(s.get('quantity') or 0); x[2]+=toast_money(s.get('price'))
+  count+=int(valid)
+ return net,tax,tips,count,items
+@app.route('/toast/settings',methods=['GET','POST'])
+def toast_settings():
+ if user()['role']!='Admin': abort(403)
+ msg=''
+ if request.method=='POST':
+  action=request.form.get('action'); store=request.form.get('store'); guid=request.form.get('guid','').strip()
+  try:
+   if action=='map':
+    if store not in active_stores() or not re.fullmatch(r'[0-9a-fA-F-]{36}',guid): raise ValueError('Invalid store or GUID')
+    with db() as c: c.execute('INSERT INTO toast_mapping VALUES (?,?) ON CONFLICT(store) DO UPDATE SET guid=excluded.guid',(store,guid))
+    msg='Mapping saved.'
+   elif action=='test': toast_token(); msg='Authentication succeeded; store access not yet verified.'
+   elif action=='sync':
+    day=datetime.date.fromisoformat(request.form['day']).isoformat()
+    with db() as c: mapping=c.execute('SELECT guid FROM toast_mapping WHERE store=?',(store,)).fetchone()
+    if not mapping or store not in active_stores(): raise ValueError('Store not mapped')
+    token=toast_token(); orders=[]; seen=set()
+    for n in range(1,101):
+     q=urllib.parse.urlencode({'businessDate':day.replace('-',''),'pageSize':100,'page':n})
+     batch=toast_request('/orders/v2/ordersBulk?'+q,token,guid=mapping[0])
+     if not isinstance(batch,list): raise ValueError('Unexpected response')
+     for o in batch:
+      if not o.get('guid') or o['guid'] in seen: raise ValueError('Duplicate or missing order ID')
+      seen.add(o['guid']); orders.append(o)
+     if len(batch)<100: break
+    else: raise ValueError('Pagination limit')
+    net,tax,tips,count,items=toast_aggregate(orders)
+    with db() as c: c.execute('INSERT OR REPLACE INTO toast_daily VALUES (?,?,?,?,?,?,?,?)',(store,day,net,tax,tips,count,json.dumps(items),now()))
+    msg='Sync completed: '+str(count)+' orders. Reconcile with Toast before use.'
+  except Exception as e: msg='Operation failed ('+type(e).__name__+'). Check credentials, scopes, mapping and API availability.'
+ with db() as c: mappings=c.execute('SELECT * FROM toast_mapping').fetchall()
+ return page('Toast Integration','''<p>{{msg}}</p><section><h2>Connection</h2><p>{{'Credentials configured' if configured else 'Configure TOAST_CLIENT_ID and TOAST_CLIENT_SECRET in Railway Variables.'}}</p><form method="post">'''+TOKEN+'''<button name="action" value="test">Test Authentication</button></form></section><section><h2>Store Mapping</h2>{% for m in mappings %}<p>{{m.store}} · {{m.guid}}</p>{% endfor %}<form method="post">'''+TOKEN+'''<select name="store">{% for s in stores %}<option>{{s}}</option>{% endfor %}</select><input name="guid" required placeholder="Toast restaurant GUID"><button name="action" value="map">Save Mapping</button></form></section><section><h2>Manual Sync</h2><form method="post">'''+TOKEN+'''<select name="store">{% for m in mappings %}<option>{{m.store}}</option>{% endfor %}</select><input type="date" name="day" required value="{{today}}"><button name="action" value="sync">Sync Business Day</button></form></section>''',msg=msg,configured=bool(os.getenv('TOAST_CLIENT_ID') and os.getenv('TOAST_CLIENT_SECRET')),mappings=mappings,stores=active_stores(),today=datetime.datetime.now(ZoneInfo('America/Los_Angeles')).date().isoformat())
+@app.get('/operations/sales')
+@app.get('/operations/product-mix')
+def toast_sales():
+ u=manager(); scope=active_stores() if u['role']=='Admin' else [u['store']]; store=request.args.get('store',''); month=request.args.get('month',session.get('workspace_month',datetime.datetime.now(ZoneInfo('America/Los_Angeles')).strftime('%Y-%m')))
+ if not re.fullmatch(r'\d{4}-(0[1-9]|1[0-2])',month): abort(400)
+ if store and store not in scope: abort(403)
+ with db() as c: rows=[r for r in c.execute('SELECT * FROM toast_daily WHERE day LIKE ? ORDER BY day,store',(month+'%',)) if r['store'] in scope and (not store or r['store']==store)]
+ products={}
+ for r in rows:
+  for k,x in json.loads(r['items']).items():
+   p=products.setdefault(k,[x[0],0,0]); p[1]+=x[1]; p[2]+=x[2]
+ mix=request.path.endswith('product-mix'); products=sorted(products.values(),key=lambda x:-x[2])
+ if request.args.get('export')=='csv':
+  f=io.StringIO(); w=csv.writer(f); safe=lambda s: "'"+s if s.startswith(('=','+','-','@','\t','\r')) else s
+  if mix:
+   w.writerow(['Product','Quantity','Selection price total']); w.writerows((safe(x[0]),x[1],x[2]/100) for x in products)
+  else:
+   w.writerow(['Store','Business date','Check amount','Tax','Tips','Orders']); w.writerows((safe(r['store']),r['day'],r['net']/100,r['tax']/100,r['tips']/100,r['orders']) for r in rows)
+  return Response(f.getvalue(),mimetype='text/csv',headers={'Content-Disposition':'attachment; filename=toast-report.csv'})
+ return page('Product Mix' if mix else 'Sales Report','''<p class="notice">Preliminary synced data only. Check amounts and selection prices are not reconciled net sales; refunds and payment adjustments are not separately calculated. Missing days are not zero sales.</p><form method="get"><input type="month" name="month" value="{{month}}"><select name="store"><option value="">All accessible stores</option>{% for s in scope %}<option {% if s==store %}selected{% endif %}>{{s}}</option>{% endfor %}</select><button>Apply</button> <button name="export" value="csv">Export CSV</button></form>{% if rows %}<div class="grid">{% for label,v in metrics %}<section><small>{{label}}</small><div class="metric">{{v}}</div></section>{% endfor %}</div><section>{% if mix %}{% for p in products %}<p>{{p[0]}} · {{p[1]}} · ${{'%.2f'|format(p[2]/100)}}</p>{% endfor %}{% else %}{% for r in rows %}<p>{{r.day}} · {{r.store}} · ${{'%.2f'|format(r.net/100)}} · {{r.orders}} orders</p>{% endfor %}{% endif %}</section>{% else %}<section>No synced data for this selection.</section>{% endif %}''',rows=rows,month=month,store=store,scope=scope,mix=mix,products=products,metrics=[('Check amounts','$%.2f'%(sum(r['net'] for r in rows)/100)),('Orders',sum(r['orders'] for r in rows)),('Tax','$%.2f'%(sum(r['tax'] for r in rows)/100)),('Tips','$%.2f'%(sum(r['tips'] for r in rows)/100)),('Synced store-days',len(rows))])
+
 if __name__=='__main__': app.run(host='0.0.0.0',port=int(os.getenv('PORT','8080')))
