@@ -5,3 +5,5 @@ V1.7.1: parent module links open their dashboards directly; no duplicate module 
 V1.8.1 Hotfix: fixes duplicate stores template argument in Toast Integration, isolates Toast summary errors from main dashboard, and keeps Operations navigation expanded on Toast settings. No destructive migration. Actual production traceback unavailable; Flask runtime and live Toast tests not performed (Flask unavailable locally). Back up database before deployment. If error persists, collect Railway Deploy Logs traceback.
 
 V1.8.2: Test Connection, Partners API discovery with manual GUID fallback, verified mapping, removal retaining history, last sync and HTTP status messages. Live API and Flask runtime not tested.
+
+V1.8.3: Finance reports, Settings integrations, four-store migration, text fact sheets with visibility and history. Back up database before deploy. Existing duplicate old/new store names are not merged automatically. Attachments, acknowledgments, template editor and live API validation pending. Flask unavailable locally.
