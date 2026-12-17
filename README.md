@@ -25,3 +25,6 @@ SMS and email open the device's messaging apps; manual sending is required. Emai
 
 ## V1.9.0 TEST ONLY
 Upload all files. Back up persistent DATA_DIR first. Set stable SECRET_KEY and ONBOARDING_ENCRYPTION_KEY (Fernet URL-safe base64 32-byte key, generated securely); do not rotate or lose key. Publish handbook before testing. Use fictional data only: production security review, identity verification, complete Spanish translation, certificate follow-up, payroll integration and browser tests are outstanding. Admin file review at /hr/onboarding-files. Existing deposit module remains demo; new bank data encrypted in wizard draft, not available in payroll UI. Resume password is account password. No automatic migration of revoked invitation drafts. Toast bridge preserved unchanged. Python compile only.
+
+## V1.9.1
+First invitation opens Personal Information; password created at bottom on Continue. Same session resumes draft; other sessions require password after creation. Before password creation a different session resets the unprotected draft to invitation defaults. Password excluded from autosave. Syntax checked only; Flask/browser tests unavailable. Test data only.
