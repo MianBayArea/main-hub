@@ -13,3 +13,5 @@ V1.2.2: shared responsive layout, sidebar navigation, rounded controls, manager 
 V1.3: grouped HR / Operations / Inventory / Finance navigation; Operations and Inventory are placeholders. Invitation form includes conditional inline DEMO direct deposit, required markers and server validation; creates payroll review record in same transaction. No real banking or identity data. Existing custom field settings preserved. Syntax checked only; no Flask runtime available.
 
 V1.3.1: Warm red theme, collapsible management navigation and module overview cards. Store scope is informational; Stores is read-only. No database changes. Syntax checked; Flask/browser runtime not available.
+
+V1.4 test: additive store registry migration, inline handbook PDF and signature history, employee bottom navigation, non-saving tax form demos. Not production tax/I-9 forms. Back up persistent database before deployment.
