@@ -16,3 +16,6 @@ Redesigned existing employee form. Login optional; accountless records cannot ye
 
 ## V1.8.6
 Scoped Add Existing Employee layout: two columns on desktop, one on mobile, separate cards and consistent fields. No database or POST logic changes. Browser/runtime verification not performed.
+
+## V1.8.7
+Onboarding Invitations UI: labeled fields, responsive cards, explicit validity days, invitation history. No schema changes. Python compile and isolated Jinja rendering passed; full Flask/browser testing not performed.
