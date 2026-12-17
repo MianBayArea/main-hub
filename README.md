@@ -19,3 +19,6 @@ Scoped Add Existing Employee layout: two columns on desktop, one on mobile, sepa
 
 ## V1.8.7
 Onboarding Invitations UI: labeled fields, responsive cards, explicit validity days, invitation history. No schema changes. Python compile and isolated Jinja rendering passed; full Flask/browser testing not performed.
+
+## V1.8.8 — Invitation sharing
+SMS and email open the device's messaging apps; manual sending is required. Email remains required for login. Phone is required for SMS/Both and is not stored. Copy/share available immediately after creation. Raw tokens are not retained; history supports regeneration (revokes old link, new 7-day validity), not retrieval of the original link. No database schema changes. No delivery/open tracking added. Python syntax checked; Flask and device/browser testing not performed.
