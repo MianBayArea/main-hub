@@ -33,3 +33,7 @@ First invitation opens Personal Information; password created at bottom on Conti
 Compact onboarding fields, responsive grid, compact camera/file controls, handbook route guard correction and invalid Fernet key diagnostic. No schema changes. Dynamic builder, file previews/deletion, and full browser tests are not implemented. Retain existing encryption key. Test with dummy data only.
 
 V1.10.1: fix CSS media query colliding with Jinja comment delimiter. No schema or key changes. Python compilation and wizard template parsing passed. Flask runtime unavailable.
+
+V1.10.2: multi-attachment preview/delete/replace, 10 files per kind, 10 MB each, PDF/JPEG/PNG only; protected draft previews. Syntax and Jinja checked, no Flask runtime test. Back up database.
+
+V1.11.0 partial builder: editable titles, instructions, tax/certificate lists, draft/publish and version pinning on first start. Fixed five steps; no arbitrary fields, reorder, templates or scope rules. Runtime not tested.
