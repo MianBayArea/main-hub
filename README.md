@@ -31,3 +31,5 @@ First invitation opens Personal Information; password created at bottom on Conti
 
 ## V1.10.0 UI test increment
 Compact onboarding fields, responsive grid, compact camera/file controls, handbook route guard correction and invalid Fernet key diagnostic. No schema changes. Dynamic builder, file previews/deletion, and full browser tests are not implemented. Retain existing encryption key. Test with dummy data only.
+
+V1.10.1: fix CSS media query colliding with Jinja comment delimiter. No schema or key changes. Python compilation and wizard template parsing passed. Flask runtime unavailable.
