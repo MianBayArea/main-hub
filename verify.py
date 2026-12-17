@@ -240,6 +240,40 @@ with sync_playwright() as pw:
     ).items():
         field(k).fill(v)
     nextstep("Direct Deposit")
+    assert p.locator('#ui-language').input_value()=='en'
+    p.locator('[name=direct_deposit][value=yes]').check()
+    assert p.locator('.pay-choice').first.evaluate("e=>parseFloat(getComputedStyle(e).columnGap)")>=12
+    assert field('account_type').locator('option').all_text_contents()==['Select account type','Checking','Savings']
+    field('account_type').select_option('Checking')
+    field('routing').fill('01234567')
+    assert not field('routing').evaluate('e=>e.checkValidity()')
+    field('routing').fill('012345678')
+    field('confirm_routing').fill('012345679')
+    assert not field('confirm_routing').evaluate('e=>e.checkValidity()')
+    field('confirm_routing').fill('012345678')
+    assert field('confirm_routing').evaluate('e=>e.checkValidity()')
+    field('account').fill('123456')
+    field('confirm_account').fill('123457')
+    assert not field('confirm_account').evaluate('e=>e.checkValidity()')
+    field('confirm_account').fill('123456')
+    field('bank').fill('Sample Bank')
+    field('holder').fill('Sample Person')
+    field('dd_signature').fill('Sample Person')
+    field('dd_ack').check()
+    assert p.locator('#wizard').evaluate('e=>e.checkValidity()')
+    assert p.evaluate('document.documentElement.scrollWidth<=innerWidth')
+    p.select_option('#ui-language','zh-CN')
+    assert '银行名称' in p.locator('body').inner_text()
+    p.select_option('#ui-language','es')
+    assert 'Nombre del banco' in p.locator('body').inner_text()
+    assert field('account_type').input_value()=='Checking'
+    assert field('routing').input_value()=='012345678'
+    p.select_option('#ui-language','en')
+    p.wait_for_function("document.querySelector('#save-status').textContent==='All changes saved'")
+    p.reload()
+    assert field('routing').input_value()=='012345678'
+    assert field('confirm_routing').input_value()==field('confirm_account').input_value()==''
+    assert not p.locator('#wizard').evaluate('e=>e.checkValidity()')
     p.locator("[value=no]").check()
     nextstep("Uniform")
     field("x_size").select_option("M")
@@ -283,6 +317,17 @@ with sync_playwright() as pw:
     p.wait_for_url(base + "/")
     p.goto(base + "/onboarding")
     assert "replaced.pdf" in p.locator("body").inner_text()
+    p.goto(base+'/deposit')
+    p.locator('[name=direct_deposit][value=yes]').check()
+    field('account_type').select_option('Savings')
+    field('routing').fill('1234567890')
+    assert not field('routing').evaluate('e=>e.checkValidity()')
+    p.select_option('#ui-language','zh-CN')
+    p.reload()
+    assert p.locator('#ui-language').input_value()=='zh-CN'
+    p.goto(base+'/profile')
+    assert '登录用户名' in p.locator('body').inner_text()
+    p.select_option('#ui-language','en')
     p.goto(base + "/logout")
     field("name").fill("admin")
     field("password").fill("test-password")
@@ -339,13 +384,15 @@ bank = dict(
     bank="Test",
     holder="Sample",
     account_type="Checking",
-    routing="123456789",
+    routing="123456789",confirm_routing="123456789",confirm_account="987654321",
     account="987654321",
     dd_ack="yes",
     dd_signature="Sample",
     password="test-password",
 )
 post(emp, "/deposit", 400, **dict(bank, routing="1"))
+for change in [dict(routing="12345678",confirm_routing="12345678"),dict(routing="1234567890",confirm_routing="1234567890"),dict(confirm_routing="999999999"),dict(confirm_account="1111"),dict(confirm_account=""),dict(account_type="Other")]:
+    post(emp,'/deposit',400,**dict(bank,**change))
 post(emp, "/deposit", **bank)
 for cl in (office, admin):
     assert b"1 pending payroll" in cl.get("/").data
@@ -452,7 +499,9 @@ assert b"Employee Handbook" in guest.get(path).data
 wiz(2, lang="en", signature="Test", document=2, ack="yes")
 assert b"Direct Deposit" in guest.get(path).data
 wiz(3, 400, **bank)
-wiz(3, x_note="test note", **bank)
+wiz(3,400,x_note="test note",**dict(bank,confirm_account="0000"))
+wiz(3,400,x_note="test note",**dict(bank,confirm_routing="000000000"))
+wiz(3, x_note="test note", **dict(bank,account_type="Savings"))
 post(guest, "/first-hours", choice="no")
 assert b"test note" in guest.get("/onboarding").data
 assert b"1 pending payroll" in office.get("/").data
@@ -477,3 +526,5 @@ with db() as c:
 print(
     "PASS order, disabled dashboard, template, autosave, password resume, required field, version pin, reordered handbook, deposit yes"
 )
+
+print("PASS bilingual switching, English default, persistence, dual entry and numeric validation")

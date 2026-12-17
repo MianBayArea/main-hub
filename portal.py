@@ -1,3 +1,4 @@
+from deposit_fields import FIELDS
 import re, json, secrets
 from io import BytesIO
 from flask import abort, request, session, redirect, send_file
@@ -223,7 +224,7 @@ def register(app, db, page, now, enc, dec, cipher):
         )
         fields = [
             (
-                labels.get(k, k.replace("_", " ").title()),
+                {"bank":"Bank Name","holder":"Account Holder Name","routing":"Routing Number","account":"Account Number","dd_signature":"Direct Deposit Signature"}.get(k,labels.get(k,k.replace("_"," ").title())),
                 "••••" + str(v)[-4:] if k in ("account", "routing", "ssn") else v,
             )
             for k, v in data.items()
@@ -301,7 +302,7 @@ def register(app, db, page, now, enc, dec, cipher):
                     d = {
                         k: f.get(k, "").strip()[:300] for k in BANK + ["direct_deposit"]
                     }
-                    if not bank_ok(d) or not d["dd_signature"] or d["dd_ack"] != "yes":
+                    if not bank_ok(d,f) or not d["dd_signature"] or d["dd_ack"] != "yes":
                         abort(400, "Check authorization and bank details")
                     if d["direct_deposit"] == "no":
                         d = {
@@ -334,7 +335,7 @@ def register(app, db, page, now, enc, dec, cipher):
         return page(
             "Direct Deposit Review" if review else "Direct Deposit",
             BANK_UI,
-            review=review,
+            d={},review=review,
             rows=rows,
             events=events,
             detail=detail,
@@ -346,19 +347,19 @@ def register(app, db, page, now, enc, dec, cipher):
 
 ARCHIVE = """<section><h2>Original record · Read only</h2>{{legacy_stamp}}
 {% if original %}<p>Workflow v{{original.id}} · {{original.store}} · {{original.dept}} · {{original.role}} · {{original.hire}}</p>{% endif %}
-<div class=compact>{% for label,value in fields %}<div><small>{{label}}</small><br>{{value or '—'}}</div>{% endfor %}</div>
+<div class=compact>{% for label,value in fields %}<div><small>{{label}}</small><br><span translate=no>{{value or '—'}}</span></div>{% endfor %}</div>
 {% for f in files %}<p>{{f.kind}} · <a target=_blank href="/my-file/wizard/{{f.id}}">{{f.filename}}</a></p>{% endfor %}</section>
 <section><h2>Submission & signature history</h2>{% for r in history %}<p>{{r.kind}} · {{r.status}} · {{r.stamp}} · {{r.signature or ''}} {{r.reviewer or ''}}
 {% if r.document %}<a href="/document/{{r.document}}" target=_blank>Version {{r.document}}</a>{% endif %}
 {% if r.attached %}<a href="/my-file/legacy/{{r.id}}" target=_blank>Attachment</a>{% endif %}</p>{% endfor %}</section>"""
 BANK_UI = (
-    """{% if detail %}<section><h2>Request #{{request.args.view}}</h2>{% for k,v in detail.items() %}<p>{{k|replace('_',' ')|title}} · {{v}}</p>{% endfor %}</section>{% endif %}
+    """{% if detail %}<section><h2>Request #{{request.args.view}}</h2>{% for k,v in detail.items() %}<p>{{{'bank':'Bank Name','holder':'Account Holder Name','routing':'Routing Number','account':'Account Number','dd_signature':'Direct Deposit Signature'}.get(k,k|replace('_',' ')|title)}} · <span translate=no>{{v}}</span></p>{% endfor %}</section>{% endif %}
 {% if not review %}<section><h2>Change payment instructions</h2>Changes require payroll review.
 <form method=post>"""
     + TOKEN
-    + """{% for v in ['yes','no'] %}<label class=choice><input type=radio name=direct_deposit value="{{v}}" required onchange="this.form.querySelector('fieldset').hidden=this.form.querySelector('fieldset').disabled=this.value==='no'">{{'Yes · Direct deposit' if v=='yes' else 'No · Paper check'}}</label>{% endfor %}
-<fieldset class=compact hidden disabled>{% for k in ['bank','holder','routing','account'] %}<label>{{k|title}}<input name="{{k}}" required autocomplete=off {% if k in ['routing','account'] %}inputmode=numeric pattern="{{'[0-9]{9}' if k=='routing' else '[0-9]{4,17}'}}"{% endif %}></label>{% endfor %}<label>Account type<select name=account_type><option>Checking</option><option>Savings</option></select></label></fieldset>
-<label><input type=checkbox name=dd_ack value=yes required>I authorize this payment change.</label><label>Signature</label><input name=dd_signature required><label>Current password</label><input type=password name=password required><button>Submit for review</button></form></section>{% endif %}
+    + """{% for v in ['yes','no'] %}<label class="choice pay-choice"><input type=radio name=direct_deposit value="{{v}}" required onchange="this.form.querySelector('fieldset').hidden=this.form.querySelector('fieldset').disabled=this.value==='no'">{{'Yes, I would like direct deposit.' if v=='yes' else 'No, I prefer to receive a paper check.'}}</label>{% endfor %}
+<fieldset hidden disabled>""" + FIELDS + """</fieldset>
+<label><input type=checkbox name=dd_ack value=yes required>I authorize this payment change.</label><label>Direct Deposit Signature</label><input name=dd_signature required><label>Current password</label><input type=password name=password required><button>Submit for review</button></form></section>{% endif %}
 <h2>Request history</h2>{% for r in rows %}<section><b>#{{r.id}} · {{r.display}} · {{r.store}} · {{r.status}}</b> {{'· Superseded' if not r.latest else ''}}
 <p>{{r.stamp}} · {{'Direct deposit' if r.choice=='yes' else 'Paper check'}} {{'••••'+r.last4 if r.last4 else ''}}</p>
 {% if review and r.encrypted %}<a href="?view={{r.id}}">Review instructions</a>{% endif %}

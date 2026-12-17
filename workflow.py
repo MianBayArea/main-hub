@@ -102,11 +102,13 @@ def route(cfg, r, d):
     return result
 
 
-def bank_ok(d):
+def bank_ok(d, form):
     return d.get("direct_deposit") == "no" or (
         d.get("direct_deposit") == "yes"
         and all(d.get(k, "").strip() for k in BANK)
         and d["dd_ack"] == "yes"
+        and d["account_type"] in ("Checking","Savings")
+        and all(form.get(k)==d[k]==form.get("confirm_"+k) for k in ("routing","account"))
         and re.fullmatch("[0-9]{9}", d["routing"])
         and re.fullmatch("[0-9]{4,17}", d["account"])
     )
