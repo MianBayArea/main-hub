@@ -11,3 +11,5 @@ Direct Deposit is a demo workflow with typed signature, fictional last four digi
 V1.2.2: shared responsive layout, sidebar navigation, rounded controls, manager dashboard with live employee/punch counts. Existing routes and database retained. No new payroll security functionality. Browser/runtime testing not completed; syntax checked only. Shift Lead retains personal homepage. 
 
 V1.3: grouped HR / Operations / Inventory / Finance navigation; Operations and Inventory are placeholders. Invitation form includes conditional inline DEMO direct deposit, required markers and server validation; creates payroll review record in same transaction. No real banking or identity data. Existing custom field settings preserved. Syntax checked only; no Flask runtime available.
+
+V1.3.1: Warm red theme, collapsible management navigation and module overview cards. Store scope is informational; Stores is read-only. No database changes. Syntax checked; Flask/browser runtime not available.
