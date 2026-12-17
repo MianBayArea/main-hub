@@ -1,13 +1,35 @@
-# MIAN Operations V1.12.2 Full Upgrade
+# MIAN Operations V1.12.3 Full Upgrade
 
-2026-12-17 · 从 V1.12.1 或 V1.12.0 升级 · Flask / SQLite / Railway
+2026-12-17 · 从 V1.12.2 升级 · Flask / SQLite / Railway
 
-## 本次更新
+## V1.12.3 使用说明
+
+### HR → Employees
+
+- 员工总表固定表头和姓名列，横向滚动查看更多字段。点击列标题排序，按门店、员工状态、证书类型、证书状态组合筛选，也可搜索姓名、工号、电话和邮箱。点姓名进入员工档案，点证书进入该员工的证书记录。编辑通过相应档案表单完成。
+- Admin 管理全店。Store Lead 仅限本店。Export CSV 导出当前筛选结果，证书分列，适合用 Excel 打开。导出含员工个人信息，请限制访问。证件文件、银行号码、薪资及纪律等受限记录的内容不进入 CSV。管理员可通过表内链接查看原始档案及受限人事记录。
+- 总表显示非 Admin 员工，每人一行。证书的 Missing 只表示没有文件，某岗位是否需要该证书由公司确认。
+
+### Certificates
+
+- 默认 Food Handler、Sexual Harassment、ABC RBS。在 Settings → Onboarding Builder 的普通文件项上勾选 Certificate · expiration date 可增加自定义证书，发布后生效。每次提交一类证书的多张附件视作同一证书，使用同一个到期日。
+- 入职时上传证书须填写到期日。已入职员工通过 My Onboarding → Certificates 查看或续证。Admin 或本店 Store Lead 可代传和审核，不能自审。点击历史记录里的 Save date 补录或更正日期。修改记录写入员工历史，续证保留旧版。
+- 旧证书不推算有效期。Date needed 表示待补日期。升级后先筛选此项，按证书原件补录。旧版自定义文件未标为证书的，请核对类型并按需补传。
+- 站内提醒按 America/Los_Angeles 时间在打开或刷新页面时计算。到期前一个自然月的同日开始提醒，前月没有同日则取月末。到期日当天仍显示 Due soon，次日起显示 Expired。续证待审或被退回时，旧批准版本仍参与提醒。停用员工不计入提醒。点提醒可查看筛选结果。员工看本人，Store Lead 看本店，Admin 看全部门店。没有邮件、短信或后台定时推送。
+
+### Other Document
+
+- 升级首次启动时基于当前发布版创建新版本，补入可选 Photo ID 和 SSN Card 上传栏。只补缺少的项目，同时保留旧版和草稿内容。已打开的邀请仍用原版本，可在完成入职后补交。请在 Builder 核对是否需要这些资料和是否设为必填。
+- 员工本人通过 My Onboarding → Other Document 上传或查看；Admin 可在总表点击对应状态代传或查看。其他员工、其他门店及 Office Manager 无权查看他人证件。Store Lead 只看本店员工的提交状态。仅收集确有业务需要的证件，不要求在普通文本框填写 SSN。
+- 支持 JPEG、PNG 和 PDF。每份文件最多 10 MB，补交单次请求总计不超过 24 MB。新文件使用原 ONBOARDING_ENCRYPTION_KEY 加密，补交保留历史，查看及补交写入审计。上线前核对账号授权、留存与清理流程、HTTPS、备份及密钥访问。不要把真实文件放进代码仓库。
+- 部署时必须一并上传新增的 certificates.py、directory.py、identity_docs.py。数据库更新自动执行，原变量及挂载路径不变。请先备份。
+
+## V1.12.2 功能回顾
 
 - 入职向导和 My Onboarding → Direct Deposit 共用银行表单。Yes / No 单选按钮与文字间距 16px。选择 Yes 后填写 Bank Name、Account Holder Name、Account Type（Checking 或 Savings）、Routing Number、Account Number 及 Direct Deposit Signature。
 - 路由号码必须是 9 位数字，账号保留原有 4–17 位数字限制。两组号码分别输入两次，浏览器和后端均校验一致性。确认栏不随草稿保存，刷新或返回后须重新输入。No 不要求银行号码。此校验不核实银行或账户的真实性。
 - 全站页头选择 English、简体中文或 Español。新浏览器默认英文，语言偏好保存在本机浏览器，同一浏览器上的其他用户也会沿用上次选择。切换语言不刷新表单。静态界面词条本地翻译，不向外部服务发送资料。未收录的动态提示和部分后台说明保留英文。自定义内容、历史数据与上传的文件不进行机器翻译。手册 PDF 语言仍按已发布的英文和西班牙语版本单独选择。
-- 已运行 V1.12.1 的门店不用重新发布入职流程，部署后刷新页面即可使用新版字段。务必同时提交 deposit_fields.py 和 languages.py。此次升级无新增数据库结构要求。
+- 已运行 V1.12.1 的门店不用重新发布入职流程，部署后刷新页面即可使用新版字段。务必同时提交 deposit_fields.py 和 languages.py。
 
 ## 部署步骤
 

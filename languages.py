@@ -12,7 +12,33 @@ main .pay-choice input[type=radio],#wizard .pay-choice input[type=radio]{margin:
 .bank-grid input,.bank-grid select{width:100%;margin-bottom:2px!important}
 @media(max-width:570px){.bank-grid{grid-template-columns:1fr}header span{width:100%;font-size:13px}header b{font-size:15px!important}header #ui-language{font-size:16px}}
 </style><select id="ui-language" aria-label="Language / 语言 / Idioma" translate="no"><option value="en">English</option><option value="zh-CN">简体中文</option><option value="es">Español</option></select>"""
-STRINGS = """Handbook language|手册语言|Idioma del manual
+STRINGS = """Certificates|证书|Certificados
+Expiration date|到期日期|Fecha de vencimiento
+Required when a certificate is attached.|上传证书后须填写到期日期。|Obligatorio si adjuntas un certificado.
+Other Document|其他证件|Otros documentos
+Photo ID|带照片的身份证件|Identificación con foto
+SSN Card|社会安全卡|Tarjeta del Seguro Social
+Upload only the documents requested by HR.|仅上传人事要求的证件。|Sube solo los documentos solicitados por RR. HH.
+Only the employee and Admin can view these files.|仅员工本人和管理员可查看这些文件。|Solo el empleado y el administrador pueden ver estos archivos.
+Upload|上传|Subir
+Current|有效期内|Vigente
+Expired|已过期|Vencido
+Due soon|一个月内到期|Vence en un mes
+Date needed|待补日期|Falta fecha
+Missing|未提交|Falta
+Certificate status|证书状态|Estado del certificado
+All certificates|全部证书|Todos los certificados
+Search employees|搜索员工|Buscar empleados
+Reset|重置|Restablecer
+Employee ID|员工编号|ID del empleado
+Training signatures|培训签署数|Firmas de capacitación
+First hours|首次工时申报|Declaración de horas
+Upload or renew|上传或续证|Subir o renovar
+Save date|保存日期|Guardar fecha
+Certificate · expiration date|证书 · 到期日期|Certificado · Fecha de vencimiento
+Emergency Contact|紧急联系人|Contacto de emergencia
+Emergency Phone|紧急联系电话|Teléfono de emergencia
+Handbook language|手册语言|Idioma del manual
 Active employees (current)|在职员工人数|Empleados activos
 Add Field|添加字段|Agregar campo
 Add Information|添加信息|Agregar información
@@ -446,6 +472,7 @@ function translate(raw){
  const word=raw.trim();
  if(!word)return raw;
  let out=find(word);
+ if(!out&&word.includes('\n'))out=word.split('\n').map(translate).join('\n');
  const pending=word.match(/^Direct Deposit · (\d+) pending payroll actions ›$/);
  if(pending)out=i?'Depósito directo · '+pending[1]+' tareas de nómina pendientes ›':'直接存款 · '+pending[1]+' 项薪资待办 ›';
  const version=word.match(/^Live v(\d+) · Started invitations stay on their original version./);

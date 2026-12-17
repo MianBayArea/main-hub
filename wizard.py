@@ -1,5 +1,5 @@
 from deposit_fields import FIELDS
-from workflow import PERSONAL, BANK, normalize, route, bank_ok, builder
+from workflow import PRIVATE_DOCS, PERSONAL, BANK, normalize, route, bank_ok, builder
 import os, json, secrets, datetime, re
 from io import BytesIO
 from zoneinfo import ZoneInfo
@@ -68,6 +68,16 @@ def install(app, db, page, now, digest, active_stores):
         ):
             abort(403)
 
+    def attachment_name(kind, file, b):
+        if kind not in PRIVATE_DOCS:
+            return file.filename[:200]
+        extension = (
+            "pdf"
+            if b.startswith(b"%PDF")
+            else "png" if b.startswith(b"\x89") else "jpg"
+        )
+        return "document-" + secrets.token_hex(4) + "." + extension
+
     def validated(file):
         b = file.read(10 * 1024 * 1024 + 1)
         if len(b) > 10 * 1024 * 1024:
@@ -83,6 +93,10 @@ def install(app, db, page, now, digest, active_stores):
     from portal import register
 
     register(app, db, page, now, enc, dec, cipher)
+    import certificates, identity_docs
+
+    identity_docs.install(app, db, page, now, cipher, validated)
+    certificates.install(app, db, page, now, cipher, validated)
 
     def preview(c, cfg):
         step = max(1, min(len(cfg), request.args.get("preview", 1, type=int)))
@@ -200,7 +214,12 @@ def install(app, db, page, now, digest, active_stores):
                         b = validated(file)
                         c.execute(
                             "UPDATE wizard_files SET filename=?,content=? WHERE id=? AND token=?",
-                            (file.filename[:200], cipher().encrypt(b), row["id"], t),
+                            (
+                                attachment_name(row["kind"], file, b),
+                                cipher().encrypt(b),
+                                row["id"],
+                                t,
+                            ),
                         )
                     return {"saved": True}
 
@@ -224,7 +243,10 @@ def install(app, db, page, now, digest, active_stores):
                             d[k] = f[k].strip()[:500]
                     if f.get("_full") and "ack" not in f:
                         d.pop("ack", None)
+                dates = d.setdefault("_certificate_dates", {})
                 for j, name in enumerate(names):
+                    if s["docs"][j].get("certificate") and "expiry_" + str(j) in f:
+                        dates[name] = f["expiry_" + str(j)]
                     for file in request.files.getlist("upload_" + str(j)):
                         if not file.filename:
                             continue
@@ -239,7 +261,12 @@ def install(app, db, page, now, digest, active_stores):
                             abort(400, "Maximum 10 attachments per document")
                         c.execute(
                             "INSERT INTO wizard_files(token,kind,filename,content) VALUES (?,?,?,?)",
-                            (t, name, file.filename[:200], cipher().encrypt(b)),
+                            (
+                                t,
+                                name,
+                                attachment_name(name, file, b),
+                                cipher().encrypt(b),
+                            ),
                         )
                 c.execute("UPDATE wizard SET data=? WHERE token=?", (enc(d), t))
                 if action == "save":
@@ -279,12 +306,21 @@ def install(app, db, page, now, digest, active_stores):
                         and v not in [a.strip() for a in x["options"].split(",")]
                     ):
                         abort(400, "Invalid selection")
-                if kind == "deposit" and not bank_ok(d,f):
+                if kind == "deposit" and not bank_ok(d, f):
                     abort(
                         400,
                         "Select an account type. Enter the same 9-digit routing number and 4–17 digit account number twice.",
                     )
                 for x in s["docs"]:
+                    if (
+                        x.get("certificate")
+                        and x["name"] in names
+                        and c.execute(
+                            "select 1 from wizard_files where token=? and kind=?",
+                            (t, x["name"]),
+                        ).fetchone()
+                    ):
+                        certificates.expiry(dates.get(x["name"]))
                     if (
                         x["name"] in names
                         and x.get("required")
@@ -411,14 +447,22 @@ def install(app, db, page, now, digest, active_stores):
                     from portal import submit_bank
 
                     submit_bank(c, email, d, enc, now)
+                cert_names = {
+                    x["name"] for a in cfg for x in a["docs"] if x.get("certificate")
+                }
                 for k in kinds:
                     if c.execute(
                         "SELECT 1 FROM wizard_files WHERE token=? AND kind=?", (t, k)
                     ).fetchone():
-                        c.execute(
+                        result = c.execute(
                             "INSERT INTO submissions(user,kind,status,stamp) VALUES (?,?,?,?)",
                             (email, k, "Pending Review", now()),
                         )
+                        if k in cert_names:
+                            c.execute(
+                                "insert into cert_meta(sid,expires,source) values(?,?,'wizard')",
+                                (result.lastrowid, dates.get(k) or None),
+                            )
                 if book:
                     c.execute(
                         "INSERT INTO submissions(user,kind,document,signature,status,stamp) VALUES (?,?,?,?,?,?)",
@@ -572,7 +616,8 @@ def install(app, db, page, now, digest, active_stores):
             "invite",
             "wizard_handbook",
             "wizard_attachment",
-            "first_hours","interface_script",
+            "first_hours",
+            "interface_script",
             "login",
             "logout",
             "static",
@@ -595,7 +640,7 @@ def install(app, db, page, now, digest, active_stores):
             if not u or u[0] != "Admin":
                 abort(403)
             rows = c.execute(
-                "SELECT w.user,f.id,f.kind,f.filename FROM wizard_done w JOIN wizard_files f ON f.token=w.token"
+                "SELECT w.user,f.id,f.kind,f.filename FROM wizard_done w JOIN wizard_files f ON f.token=w.token where f.kind not in ('Photo ID','SSN Card')"
             ).fetchall()
         return page(
             "Onboarding Documents",
@@ -617,6 +662,8 @@ def install(app, db, page, now, digest, active_stores):
             ).fetchone()
             if not r:
                 abort(404)
+        if r["kind"] in PRIVATE_DOCS:
+            return redirect("/private-document/original/" + str(id))
         return send_file(
             BytesIO(cipher().decrypt(r["content"])),
             as_attachment=True,
@@ -625,13 +672,16 @@ def install(app, db, page, now, digest, active_stores):
         )
 
 
-TEMPLATE = """<style>body.public main{max-width:680px;padding:16px}body.public .shell{padding:12px}#wizard section{padding:16px;border-radius:12px;margin:12px 0}#wizard .grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px 12px}#wizard .grid>div{min-width:0}#wizard .wide{grid-column:1/-1}#wizard label{font-size:13px}#wizard input:not([type=checkbox]):not([type=file]),#wizard select{height:40px;min-height:40px;padding:8px 12px;border-radius:8px;font-size:16px;margin:4px 0 10px}#wizard h2{font-size:16px;margin:12px 0 6px}body.public h1{font-size:22px}#wizard button{border-radius:8px;padding:10px 16px}#wizard .upload-row{border:1px solid #e2e2e2;border-radius:10px;padding:12px;margin:10px 0}#wizard .upload-action{display:inline-block;border:1px solid #ddd;border-radius:8px;padding:8px 12px;margin:4px 4px 0 0;color:#A33D36;cursor:pointer}#wizard .upload-action input{position:absolute;width:1px;height:1px;opacity:0;margin:0;padding:0}#wizard .upload-action:focus-within{outline:2px solid #A33D36}#wizard iframe{max-height:260px}#wizard progress{accent-color:#A33D36}#save-status{font-size:12px;color:#666}@media(max-width:380px){ #wizard .grid{grid-template-columns:1fr}}#wizard .nav-actions{display:flex;gap:12px}#wizard .nav-actions button:last-child{flex:1}#wizard .secondary{background:white;color:#666;border:1px solid #ddd}#wizard .attachment{display:flex;align-items:center;gap:8px;flex-wrap:wrap;background:#F7F5F4;padding:8px;margin:8px 0;border-radius:8px;font-size:13px}#wizard .attachment span{flex:1;overflow-wrap:anywhere;min-width:100px}#wizard .attachment img{width:48px;height:48px;object-fit:cover}#wizard .upload-action{margin-right:12px}progress{accent-color:#A33D36}progress::-webkit-progress-value{background:#A33D36}progress::-webkit-progress-bar{background:#E9E4E2}</style>{% set s=cfg[step-1] %}{% if preview %}<a href="?">← Builder</a> · All draft steps shown, including conditional and hidden steps.<p>{% for a in cfg %}<a href="?preview={{loop.index}}">{{loop.index}}. {{a.title}} · </a>{% endfor %}</p>{% endif %}
+TEMPLATE = (
+    """<style>body.public main{max-width:680px;padding:16px}body.public .shell{padding:12px}#wizard section{padding:16px;border-radius:12px;margin:12px 0}#wizard .grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px 12px}#wizard .grid>div{min-width:0}#wizard .wide{grid-column:1/-1}#wizard label{font-size:13px}#wizard input:not([type=checkbox]):not([type=file]),#wizard select{height:40px;min-height:40px;padding:8px 12px;border-radius:8px;font-size:16px;margin:4px 0 10px}#wizard h2{font-size:16px;margin:12px 0 6px}body.public h1{font-size:22px}#wizard button{border-radius:8px;padding:10px 16px}#wizard .upload-row{border:1px solid #e2e2e2;border-radius:10px;padding:12px;margin:10px 0}#wizard .upload-action{display:inline-block;border:1px solid #ddd;border-radius:8px;padding:8px 12px;margin:4px 4px 0 0;color:#A33D36;cursor:pointer}#wizard .upload-action input{position:absolute;width:1px;height:1px;opacity:0;margin:0;padding:0}#wizard .upload-action:focus-within{outline:2px solid #A33D36}#wizard iframe{max-height:260px}#wizard progress{accent-color:#A33D36}#save-status{font-size:12px;color:#666}@media(max-width:380px){ #wizard .grid{grid-template-columns:1fr}}#wizard .nav-actions{display:flex;gap:12px}#wizard .nav-actions button:last-child{flex:1}#wizard .secondary{background:white;color:#666;border:1px solid #ddd}#wizard .attachment{display:flex;align-items:center;gap:8px;flex-wrap:wrap;background:#F7F5F4;padding:8px;margin:8px 0;border-radius:8px;font-size:13px}#wizard .attachment span{flex:1;overflow-wrap:anywhere;min-width:100px}#wizard .attachment img{width:48px;height:48px;object-fit:cover}#wizard .upload-action{margin-right:12px}progress{accent-color:#A33D36}progress::-webkit-progress-value{background:#A33D36}progress::-webkit-progress-bar{background:#E9E4E2}</style>{% set s=cfg[step-1] %}{% if preview %}<a href="?">← Builder</a> · All draft steps shown, including conditional and hidden steps.<p>{% for a in cfg %}<a href="?preview={{loop.index}}">{{loop.index}}. {{a.title}} · </a>{% endfor %}</p>{% endif %}
 <p>Step {{step}} of {{cfg|length}}</p>{% if cfg[step-1].instructions %}<p>{{cfg[step-1].instructions}}</p>{% endif %}<progress value="{{step}}" max="{{cfg|length}}" style="width:100%"></progress><form id="wizard" method="post" enctype="multipart/form-data"><input type="hidden" name="csrf" value="{{session.wizard_csrf}}"><input type=hidden name=_step value="{{step}}"><input type=hidden name=_full value=1><section>{% if step==1 %}<p>{{r.store}} · {{r.dept}} · {{r.hire}}</p>
 {% endif %}<div class="grid">{% for x in s.fields %}<div><label>{{x.label}} {{'*' if x.required else ''}}</label>
 {% if x.type=='select' %}<select name="{{x.key}}" translate="no" {{'required' if x.required else ''}}><option value="">Select</option>{% for v in x.options.split(',') %}<option {{'selected' if d.get(x.key)==v.strip() else ''}}>{{v.strip()}}</option>{% endfor %}</select>
 {% else %}<input type="{{x.type}}" name="{{x.key}}" value="{{d.get(x.key,'')}}" {{'required' if x.required else ''}}>{% endif %}</div>{% endfor %}</div>
-{% if step==1 %}{% if needs_password %}<h2>Create Your Account</h2><label>Password</label><input type="password" name="password" minlength="10" required autocomplete="new-password"><label>Confirm Password</label><input type="password" name="confirm_password" minlength="10" required autocomplete="new-password">{% endif %}{% elif s.kind=="deposit" %}<label>Direct deposit</label>{% for k in ['yes','no'] %}<label class="pay-choice"><input type="radio" required name="direct_deposit" value="{{k}}" {% if d.get('direct_deposit')==k %}checked{% endif %}>{{'Yes, I would like direct deposit.' if k=='yes' else 'No, I prefer to receive a paper check.'}}</label>{% endfor %}<fieldset id="bank">""" + FIELDS + """<label>Direct Deposit Signature<input name="dd_signature" autocomplete="off" value="{{d.get('dd_signature','')}}" required></label><label><input type="checkbox" required name="dd_ack" value="yes" {% if d.get('dd_ack') %}checked{% endif %}>I authorize voluntary direct deposit of my net pay.</label>{% endif %}
-{% for x in s.docs %}{% set k=x.name %}{% set idx=loop.index0 %}<div class="upload-row"><h2>{{k}} {{'*' if x.required else ''}}</h2>{% if x.template %}<a href="/form-template/{{x.template}}">Download template</a>{% endif %}<div class="attachments">{% for f in docs if f.kind==k %}<div class="attachment"><a href="{{request.path}}/attachment/{{f.id}}" target="_blank" rel="noopener">{% if f.filename.lower().endswith(('.jpg','.jpeg','.png')) %}<img src="{{request.path}}/attachment/{{f.id}}" alt="Photo">{% else %}PDF / File{% endif %}</a><span>{{f.filename}}</span><a href="{{request.path}}/attachment/{{f.id}}" target="_blank" rel="noopener">View</a><label class="upload-action">Replace<input type="file" data-replace="{{f.id}}" accept="application/pdf,image/jpeg,image/png"></label><button type="button" class="secondary" data-delete="{{f.id}}">Delete</button></div>{% endfor %}</div><label class="upload-action">Add Photo<input type="file" name="upload_{{idx}}" accept="image/jpeg,image/png" capture="environment"></label><label class="upload-action">Add File<input type="file" name="upload_{{idx}}" accept="application/pdf,image/jpeg,image/png" multiple></label></div>{% endfor %}{% if s.kind=='deposit' %}</fieldset><script>function toggle(){const bank=document.getElementById("bank");bank.hidden=document.querySelector('input[name=direct_deposit]:checked')?.value!='yes';bank.disabled=bank.hidden}document.querySelectorAll('input[name=direct_deposit]').forEach(x=>x.addEventListener('change',toggle));toggle()</script>{% elif s.kind=='handbook' %}<small>Handbook language</small> <a href="?lang=en">English</a> · <a href="?lang=es">Español</a><input type="hidden" name="lang" value="{{lang}}">{% if doc %}<input type="hidden" name="document" value="{{doc[0]}}"><iframe title="Handbook" src="{{"/document" if preview else request.path+"/handbook"}}/{{doc[0]}}" style="width:100%;height:420px;border:1px solid #ddd"></iframe><p><a href="{{"/document" if preview else request.path+"/handbook"}}/{{doc[0]}}" target="_blank">Open PDF</a></p><label><input type="checkbox" name="ack" required value="yes" {% if d.get('ack') %}checked{% endif %}>I acknowledge receipt and reading of the handbook.</label><label>Electronic signature</label><input name="signature" required value="{{d.get('signature','')}}"><label>Date</label><input readonly value="{{today}}">{% else %}<p>Administrator must publish a handbook first.</p>{% endif %}{% endif %}</section>{% if preview %}</form>{% else %}<p id="save-status" role="status">Draft restored</p><div class="nav-actions">{% if step>1 %}<button class="secondary" name="action" value="back" formnovalidate>Back</button>{% endif %}<button name="action" value="next" {% if s.kind=='handbook' and not doc %}disabled{% endif %}>{{'Complete Registration' if step==cfg|length else 'Save & Continue'}}</button></div></form><script>const form=document.getElementById('wizard'),status=document.getElementById('save-status');let timer,queue=Promise.resolve(),busy=false,failed=false;
+{% if step==1 %}{% if needs_password %}<h2>Create Your Account</h2><label>Password</label><input type="password" name="password" minlength="10" required autocomplete="new-password"><label>Confirm Password</label><input type="password" name="confirm_password" minlength="10" required autocomplete="new-password">{% endif %}{% elif s.kind=="deposit" %}<label>Direct deposit</label>{% for k in ['yes','no'] %}<label class="pay-choice"><input type="radio" required name="direct_deposit" value="{{k}}" {% if d.get('direct_deposit')==k %}checked{% endif %}>{{'Yes, I would like direct deposit.' if k=='yes' else 'No, I prefer to receive a paper check.'}}</label>{% endfor %}<fieldset id="bank">"""
+    + FIELDS
+    + """<label>Direct Deposit Signature<input name="dd_signature" autocomplete="off" value="{{d.get('dd_signature','')}}" required></label><label><input type="checkbox" required name="dd_ack" value="yes" {% if d.get('dd_ack') %}checked{% endif %}>I authorize voluntary direct deposit of my net pay.</label>{% endif %}
+{% for x in s.docs %}{% set k=x.name %}{% set idx=loop.index0 %}<div class="upload-row"><h2>{{k}} {{'*' if x.required else ''}}</h2>{% if x.certificate %}<label>Expiration date<input type=date name="expiry_{{idx}}" value="{{d.get('_certificate_dates',{}).get(k,'')}}"></label><small>Required when a certificate is attached.</small>{% endif %}{% if x.template %}<a href="/form-template/{{x.template}}">Download template</a>{% endif %}<div class="attachments">{% for f in docs if f.kind==k %}<div class="attachment"><a href="{{request.path}}/attachment/{{f.id}}" target="_blank" rel="noopener">{% if f.filename.lower().endswith(('.jpg','.jpeg','.png')) %}<img src="{{request.path}}/attachment/{{f.id}}" alt="Photo">{% else %}PDF / File{% endif %}</a><span>{{f.filename}}</span><a href="{{request.path}}/attachment/{{f.id}}" target="_blank" rel="noopener">View</a><label class="upload-action">Replace<input type="file" data-replace="{{f.id}}" accept="application/pdf,image/jpeg,image/png"></label><button type="button" class="secondary" data-delete="{{f.id}}">Delete</button></div>{% endfor %}</div><label class="upload-action">Add Photo<input type="file" name="upload_{{idx}}" accept="image/jpeg,image/png" capture="environment"></label><label class="upload-action">Add File<input type="file" name="upload_{{idx}}" accept="application/pdf,image/jpeg,image/png" multiple></label></div>{% endfor %}{% if s.kind=='deposit' %}</fieldset><script>function toggle(){const bank=document.getElementById("bank");bank.hidden=document.querySelector('input[name=direct_deposit]:checked')?.value!='yes';bank.disabled=bank.hidden}document.querySelectorAll('input[name=direct_deposit]').forEach(x=>x.addEventListener('change',toggle));toggle()</script>{% elif s.kind=='handbook' %}<small>Handbook language</small> <a href="?lang=en">English</a> · <a href="?lang=es">Español</a><input type="hidden" name="lang" value="{{lang}}">{% if doc %}<input type="hidden" name="document" value="{{doc[0]}}"><iframe title="Handbook" src="{{"/document" if preview else request.path+"/handbook"}}/{{doc[0]}}" style="width:100%;height:420px;border:1px solid #ddd"></iframe><p><a href="{{"/document" if preview else request.path+"/handbook"}}/{{doc[0]}}" target="_blank">Open PDF</a></p><label><input type="checkbox" name="ack" required value="yes" {% if d.get('ack') %}checked{% endif %}>I acknowledge receipt and reading of the handbook.</label><label>Electronic signature</label><input name="signature" required value="{{d.get('signature','')}}"><label>Date</label><input readonly value="{{today}}">{% else %}<p>Administrator must publish a handbook first.</p>{% endif %}{% endif %}</section>{% if preview %}</form>{% else %}<p id="save-status" role="status">Draft restored</p><div class="nav-actions">{% if step>1 %}<button class="secondary" name="action" value="back" formnovalidate>Back</button>{% endif %}<button name="action" value="next" {% if s.kind=='handbook' and not doc %}disabled{% endif %}>{{'Complete Registration' if step==cfg|length else 'Save & Continue'}}</button></div></form><script>const form=document.getElementById('wizard'),status=document.getElementById('save-status');let timer,queue=Promise.resolve(),busy=false,failed=false;
 function data(){
  const fd=new FormData(form);
  for(const el of form.querySelectorAll('input[type=file]'))if(el.name)fd.delete(el.name);
@@ -686,3 +736,4 @@ form.onsubmit=async e=>{
  finally{form.inert=false;busy=false}
 };
 </script>{% endif %}"""
+)

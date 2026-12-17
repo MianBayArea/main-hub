@@ -187,6 +187,8 @@ def register(app, db, page, now, enc, dec, cipher):
                 ).fetchone()
                 if not row:
                     abort(404)
+                if row["kind"] in ("Photo ID", "SSN Card"):
+                    return redirect("/private-document/original/" + str(id))
                 b = cipher().decrypt(row["content"])
                 filename = row["filename"]
             else:
@@ -224,13 +226,19 @@ def register(app, db, page, now, enc, dec, cipher):
         )
         fields = [
             (
-                {"bank":"Bank Name","holder":"Account Holder Name","routing":"Routing Number","account":"Account Number","dd_signature":"Direct Deposit Signature"}.get(k,labels.get(k,k.replace("_"," ").title())),
+                {
+                    "bank": "Bank Name",
+                    "holder": "Account Holder Name",
+                    "routing": "Routing Number",
+                    "account": "Account Number",
+                    "dd_signature": "Direct Deposit Signature",
+                }.get(k, labels.get(k, k.replace("_", " ").title())),
                 "••••" + str(v)[-4:] if k in ("account", "routing", "ssn") else v,
             )
             for k, v in data.items()
         ]
         files = c.execute(
-            "select f.id,f.kind,f.filename from wizard_files f join wizard_done z using(token) where z.user=?",
+            "select f.id,f.kind,f.filename from wizard_files f join wizard_done z using(token) where z.user=? and f.kind not in ('Photo ID','SSN Card')",
             (name,),
         ).fetchall()
         history = c.execute(
@@ -302,7 +310,11 @@ def register(app, db, page, now, enc, dec, cipher):
                     d = {
                         k: f.get(k, "").strip()[:300] for k in BANK + ["direct_deposit"]
                     }
-                    if not bank_ok(d,f) or not d["dd_signature"] or d["dd_ack"] != "yes":
+                    if (
+                        not bank_ok(d, f)
+                        or not d["dd_signature"]
+                        or d["dd_ack"] != "yes"
+                    ):
                         abort(400, "Check authorization and bank details")
                     if d["direct_deposit"] == "no":
                         d = {
@@ -335,7 +347,8 @@ def register(app, db, page, now, enc, dec, cipher):
         return page(
             "Direct Deposit Review" if review else "Direct Deposit",
             BANK_UI,
-            d={},review=review,
+            d={},
+            review=review,
             rows=rows,
             events=events,
             detail=detail,
@@ -358,7 +371,9 @@ BANK_UI = (
 <form method=post>"""
     + TOKEN
     + """{% for v in ['yes','no'] %}<label class="choice pay-choice"><input type=radio name=direct_deposit value="{{v}}" required onchange="this.form.querySelector('fieldset').hidden=this.form.querySelector('fieldset').disabled=this.value==='no'">{{'Yes, I would like direct deposit.' if v=='yes' else 'No, I prefer to receive a paper check.'}}</label>{% endfor %}
-<fieldset hidden disabled>""" + FIELDS + """</fieldset>
+<fieldset hidden disabled>"""
+    + FIELDS
+    + """</fieldset>
 <label><input type=checkbox name=dd_ack value=yes required>I authorize this payment change.</label><label>Direct Deposit Signature</label><input name=dd_signature required><label>Current password</label><input type=password name=password required><button>Submit for review</button></form></section>{% endif %}
 <h2>Request history</h2>{% for r in rows %}<section><b>#{{r.id}} · {{r.display}} · {{r.store}} · {{r.status}}</b> {{'· Superseded' if not r.latest else ''}}
 <p>{{r.stamp}} · {{'Direct deposit' if r.choice=='yes' else 'Paper check'}} {{'••••'+r.last4 if r.last4 else ''}}</p>

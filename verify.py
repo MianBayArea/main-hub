@@ -31,7 +31,8 @@ if len(sys.argv) > 1:
 import app,os,json
 from cryptography.fernet import Fernet
 with app.db() as c:
- c.execute("insert into profiles values('legacy','Existing','Employee','Mian Cupertino','FOH',1)")
+ c.execute("insert into submissions(user,kind,status,stamp,content) values('legacy','ABC RBS','Completed','before',?)",(b'%PDF-old-cert',))
+ c.execute("insert into profiles values('legacy' ,'Existing','Employee','Mian Cupertino','FOH',1)")
  c.execute("insert into toast_mapping values('Mian Cupertino','test-guid')")
  c.execute("insert into intake values('legacy','{}','before')")
  c.execute("insert into delivery_access values('legacy','Mian Milpitas')")
@@ -83,6 +84,10 @@ if len(sys.argv) > 1:
             ).fetchone()[0]
             == "before"
         )
+    with db() as c:
+        assert c.execute(
+            "select expires,source from cert_meta join submissions on id=sid where user='legacy'"
+        ).fetchone()[:] == (None, "legacy")
     print("PASS previous database + two startups")
 with db() as c:
     for name, role in [
@@ -97,7 +102,11 @@ with db() as c:
             "insert into users values(?,?)",
             (name, generate_password_hash("test-password")),
         )
-    cfg = normalize(c.execute("select config from wizard_versions").fetchone()[0])
+    cfg = normalize(
+        c.execute(
+            "select config from wizard_versions order by id desc limit 1"
+        ).fetchone()[0]
+    )
 
 
 def login(name, pw="test-password"):
@@ -173,7 +182,7 @@ cfg.insert(
 )
 post(admin, url, config=json.dumps(cfg), action="draft", tpl5_0=pdf())
 with db() as c:
-    assert c.execute("select count(*) from wizard_versions").fetchone()[0] == 1
+    assert c.execute("select count(*) from wizard_versions").fetchone()[0] == 2
     raw = c.execute("select config from wizard_builder_draft").fetchone()[0]
 for step in range(1, len(cfg) + 1):
     assert admin.get(url + "?preview=" + str(step)).status_code == 200
@@ -240,40 +249,55 @@ with sync_playwright() as pw:
     ).items():
         field(k).fill(v)
     nextstep("Direct Deposit")
-    assert p.locator('#ui-language').input_value()=='en'
-    p.locator('[name=direct_deposit][value=yes]').check()
-    assert p.locator('.pay-choice').first.evaluate("e=>parseFloat(getComputedStyle(e).columnGap)")>=12
-    assert field('account_type').locator('option').all_text_contents()==['Select account type','Checking','Savings']
-    field('account_type').select_option('Checking')
-    field('routing').fill('01234567')
-    assert not field('routing').evaluate('e=>e.checkValidity()')
-    field('routing').fill('012345678')
-    field('confirm_routing').fill('012345679')
-    assert not field('confirm_routing').evaluate('e=>e.checkValidity()')
-    field('confirm_routing').fill('012345678')
-    assert field('confirm_routing').evaluate('e=>e.checkValidity()')
-    field('account').fill('123456')
-    field('confirm_account').fill('123457')
-    assert not field('confirm_account').evaluate('e=>e.checkValidity()')
-    field('confirm_account').fill('123456')
-    field('bank').fill('Sample Bank')
-    field('holder').fill('Sample Person')
-    field('dd_signature').fill('Sample Person')
-    field('dd_ack').check()
-    assert p.locator('#wizard').evaluate('e=>e.checkValidity()')
-    assert p.evaluate('document.documentElement.scrollWidth<=innerWidth')
-    p.select_option('#ui-language','zh-CN')
-    assert '银行名称' in p.locator('body').inner_text()
-    p.select_option('#ui-language','es')
-    assert 'Nombre del banco' in p.locator('body').inner_text()
-    assert field('account_type').input_value()=='Checking'
-    assert field('routing').input_value()=='012345678'
-    p.select_option('#ui-language','en')
-    p.wait_for_function("document.querySelector('#save-status').textContent==='All changes saved'")
+    assert p.locator("#ui-language").input_value() == "en"
+    p.locator("[name=direct_deposit][value=yes]").check()
+    assert (
+        p.locator(".pay-choice").first.evaluate(
+            "e=>parseFloat(getComputedStyle(e).columnGap)"
+        )
+        >= 12
+    )
+    assert field("account_type").locator("option").all_text_contents() == [
+        "Select account type",
+        "Checking",
+        "Savings",
+    ]
+    field("account_type").select_option("Checking")
+    field("routing").fill("01234567")
+    assert not field("routing").evaluate("e=>e.checkValidity()")
+    field("routing").fill("012345678")
+    field("confirm_routing").fill("012345679")
+    assert not field("confirm_routing").evaluate("e=>e.checkValidity()")
+    field("confirm_routing").fill("012345678")
+    assert field("confirm_routing").evaluate("e=>e.checkValidity()")
+    field("account").fill("123456")
+    field("confirm_account").fill("123457")
+    assert not field("confirm_account").evaluate("e=>e.checkValidity()")
+    field("confirm_account").fill("123456")
+    field("bank").fill("Sample Bank")
+    field("holder").fill("Sample Person")
+    field("dd_signature").fill("Sample Person")
+    field("dd_ack").check()
+    assert p.locator("#wizard").evaluate("e=>e.checkValidity()")
+    assert p.evaluate("document.documentElement.scrollWidth<=innerWidth")
+    p.select_option("#ui-language", "zh-CN")
+    assert "银行名称" in p.locator("body").inner_text()
+    p.select_option("#ui-language", "es")
+    assert "Nombre del banco" in p.locator("body").inner_text()
+    assert field("account_type").input_value() == "Checking"
+    assert field("routing").input_value() == "012345678"
+    p.select_option("#ui-language", "en")
+    p.wait_for_function(
+        "document.querySelector('#save-status').textContent==='All changes saved'"
+    )
     p.reload()
-    assert field('routing').input_value()=='012345678'
-    assert field('confirm_routing').input_value()==field('confirm_account').input_value()==''
-    assert not p.locator('#wizard').evaluate('e=>e.checkValidity()')
+    assert field("routing").input_value() == "012345678"
+    assert (
+        field("confirm_routing").input_value()
+        == field("confirm_account").input_value()
+        == ""
+    )
+    assert not p.locator("#wizard").evaluate("e=>e.checkValidity()")
     p.locator("[value=no]").check()
     nextstep("Uniform")
     field("x_size").select_option("M")
@@ -305,6 +329,11 @@ with sync_playwright() as pw:
     upload(1, ["three"])
     upload(2, ["four", "five"])
     nextstep("Training & Certificates")
+    upload(0, ["safety"])
+    p.locator("[name=expiry_0]").fill("2031-04-30")
+    nextstep("Other Document")
+    upload(0, ["private-id"])
+    upload(1, ["private-ssn"])
     nextstep("Employee Handbook")
     field("ack").check()
     field("signature").fill("Sample Person")
@@ -317,22 +346,35 @@ with sync_playwright() as pw:
     p.wait_for_url(base + "/")
     p.goto(base + "/onboarding")
     assert "replaced.pdf" in p.locator("body").inner_text()
-    p.goto(base+'/deposit')
-    p.locator('[name=direct_deposit][value=yes]').check()
-    field('account_type').select_option('Savings')
-    field('routing').fill('1234567890')
-    assert not field('routing').evaluate('e=>e.checkValidity()')
-    p.select_option('#ui-language','zh-CN')
+    p.goto(base + "/deposit")
+    p.locator("[name=direct_deposit][value=yes]").check()
+    field("account_type").select_option("Savings")
+    field("routing").fill("1234567890")
+    assert not field("routing").evaluate("e=>e.checkValidity()")
+    p.select_option("#ui-language", "zh-CN")
     p.reload()
-    assert p.locator('#ui-language').input_value()=='zh-CN'
-    p.goto(base+'/profile')
-    assert '登录用户名' in p.locator('body').inner_text()
-    p.select_option('#ui-language','en')
+    assert p.locator("#ui-language").input_value() == "zh-CN"
+    p.goto(base + "/profile")
+    assert "登录用户名" in p.locator("body").inner_text()
+    p.select_option("#ui-language", "en")
     p.goto(base + "/logout")
     field("name").fill("admin")
     field("password").fill("test-password")
     p.locator("button").first.click()
     p.wait_for_url(base + "/")
+    p.goto(base + "/people")
+    assert p.locator(".sheet tbody tr").count() >= 4
+    assert p.locator(".sheet").evaluate("e=>e.scrollWidth>e.clientWidth")
+    assert p.evaluate("document.documentElement.scrollWidth<=innerWidth")
+    p.set_viewport_size({"width": 1400, "height": 850})
+    p.locator("input[name=q]").fill("person@example.org")
+    p.get_by_role("button", name="Filter").click()
+    p.wait_for_url("**/people?**")
+    assert p.locator(".sheet tbody tr").count() == 1
+    assert "2031-04-30" in p.locator(".sheet").inner_text()
+    assert p.locator("tbody td").count() == p.locator("thead th").count()
+    p.locator('.sheet a[href*="certificates"]').first.click()
+    p.locator("button[value=Completed]").wait_for()
     p.goto(base + url)
     p.locator("#addStep").click()
     assert p.locator("#steps section").count() == 6
@@ -350,11 +392,13 @@ with db() as c:
         "select id,filename from wizard_files where token=?",
         (app.digest(path.split("/")[-1]),),
     ).fetchall()
-    assert len(files) == 4 and {r[1] for r in files} == {
+    assert len(files) == 7 and sum(r[1].startswith("document-") for r in files) == 2
+    assert {r[1] for r in files if not r[1].startswith("document-")} == {
         "replaced.pdf",
         "three.pdf",
         "four.pdf",
         "five.pdf",
+        "safety.pdf",
     }
     assert c.execute("select count(*) from punches").fetchone()[0] == 1
     initial = c.execute(
@@ -364,7 +408,7 @@ with db() as c:
         c.execute(
             "select version from wizard_version_map join wizard_done using(token)"
         ).fetchone()[0]
-        == 2
+        == 3
     )
 fileurl = "/my-file/wizard/" + str(files[0][0])
 assert (
@@ -384,15 +428,24 @@ bank = dict(
     bank="Test",
     holder="Sample",
     account_type="Checking",
-    routing="123456789",confirm_routing="123456789",confirm_account="987654321",
+    routing="123456789",
+    confirm_routing="123456789",
+    confirm_account="987654321",
     account="987654321",
     dd_ack="yes",
     dd_signature="Sample",
     password="test-password",
 )
 post(emp, "/deposit", 400, **dict(bank, routing="1"))
-for change in [dict(routing="12345678",confirm_routing="12345678"),dict(routing="1234567890",confirm_routing="1234567890"),dict(confirm_routing="999999999"),dict(confirm_account="1111"),dict(confirm_account=""),dict(account_type="Other")]:
-    post(emp,'/deposit',400,**dict(bank,**change))
+for change in [
+    dict(routing="12345678", confirm_routing="12345678"),
+    dict(routing="1234567890", confirm_routing="1234567890"),
+    dict(confirm_routing="999999999"),
+    dict(confirm_account="1111"),
+    dict(confirm_account=""),
+    dict(account_type="Other"),
+]:
+    post(emp, "/deposit", 400, **dict(bank, **change))
 post(emp, "/deposit", **bank)
 for cl in (office, admin):
     assert b"1 pending payroll" in cl.get("/").data
@@ -499,9 +552,9 @@ assert b"Employee Handbook" in guest.get(path).data
 wiz(2, lang="en", signature="Test", document=2, ack="yes")
 assert b"Direct Deposit" in guest.get(path).data
 wiz(3, 400, **bank)
-wiz(3,400,x_note="test note",**dict(bank,confirm_account="0000"))
-wiz(3,400,x_note="test note",**dict(bank,confirm_routing="000000000"))
-wiz(3, x_note="test note", **dict(bank,account_type="Savings"))
+wiz(3, 400, x_note="test note", **dict(bank, confirm_account="0000"))
+wiz(3, 400, x_note="test note", **dict(bank, confirm_routing="000000000"))
+wiz(3, x_note="test note", **dict(bank, account_type="Savings"))
 post(guest, "/first-hours", choice="no")
 assert b"test note" in guest.get("/onboarding").data
 assert b"1 pending payroll" in office.get("/").data
@@ -521,10 +574,148 @@ with db() as c:
             "select version from wizard_version_map where token=?",
             (app.digest(path.split("/")[-1]),),
         ).fetchone()[0]
-        == 3
+        == 4
     )
 print(
     "PASS order, disabled dashboard, template, autosave, password resume, required field, version pin, reordered handbook, deposit yes"
 )
 
-print("PASS bilingual switching, English default, persistence, dual entry and numeric validation")
+print(
+    "PASS bilingual switching, English default, persistence, dual entry and numeric validation"
+)
+import certificates as cert
+from datetime import date, timedelta
+import csv
+from io import StringIO
+
+assert cert.warning_start(date(2028, 3, 31)) == date(2028, 2, 29)
+assert cert.warning_start(date(2027, 3, 31)) == date(2027, 2, 28)
+assert cert.warning_start(date(2027, 1, 31)) == date(2026, 12, 31)
+assert cert.state("2027-03-31", date(2027, 2, 27)) == "Current"
+assert cert.state("2027-03-31", date(2027, 2, 28)) == "Due soon"
+assert cert.state("2027-03-31", date(2027, 3, 31)) == "Due soon"
+assert cert.state("2027-03-31", date(2027, 4, 1)) == "Expired"
+person = "person@example.org"
+center = "/certificates?employee=" + person
+otherdocs = "/other-document?employee=" + person
+with db() as c:
+    c.execute(
+        "insert into profiles values('away','Away','Store Lead','Other store','FOH',1)"
+    )
+    c.execute(
+        "insert into users values(?,?)",
+        ("away", generate_password_hash("test-password")),
+    )
+    ids = {
+        x["kind"]: x["id"]
+        for x in c.execute(
+            "select f.* from wizard_files f join wizard_done w using(token) where user=?",
+            (person,),
+        )
+    }
+    sid = c.execute(
+        "select id from submissions where user=? and kind='Food Handler'", (person,)
+    ).fetchone()[0]
+    assert (
+        c.execute("select expires from cert_meta where sid=?", (sid,)).fetchone()[0]
+        == "2031-04-30"
+    )
+away = login("away")
+assert other.get("/people?export=csv").status_code == 403
+assert "private-ssn" not in emp.get("/onboarding").text
+assert "private-id" not in admin.get("/hr/onboarding-files").text
+assert admin.get("/progress").status_code == 200
+assert admin.get("/people/" + person).status_code == 200
+assert lead.get("/people/" + person).status_code == 200
+assert "Date needed" in admin.get("/").text if len(sys.argv) > 1 else True
+assert person not in away.get("/people?export=csv").text
+for cl in (other, office, away):
+    assert cl.get(center).status_code == 403
+    assert cl.get("/cert-file/%s/%s" % (sid, ids["Food Handler"])).status_code == 403
+for cl in (admin, lead, emp):
+    assert cl.get("/cert-file/%s/%s" % (sid, ids["Food Handler"])).data.startswith(
+        b"%PDF"
+    )
+    assert cl.get("/cert-file/%s/%s" % (sid, ids["SSN Card"])).status_code == 404
+for kind in ["Photo ID", "SSN Card"]:
+    file_path = "/private-document/original/" + str(ids[kind])
+    for cl in (lead, other, office, away):
+        assert cl.get(file_path).status_code == 403
+        assert cl.get(otherdocs).status_code == 403
+    for cl in (emp, admin):
+        assert cl.get(otherdocs).status_code == 200
+        assert cl.get(file_path).data.startswith(b"%PDF")
+post(lead, otherdocs, 403, kind="Photo ID", files=pdf())
+post(
+    emp,
+    otherdocs,
+    kind="Photo ID",
+    files=(BytesIO(b"\xff\xd8\xffprivate-photo"), "sensitive.jpg"),
+)
+post(
+    admin,
+    otherdocs,
+    kind="SSN Card",
+    files=(BytesIO(b"\x89PNG\r\n\x1a\nprivate-card"), "card.png"),
+)
+assert admin.get("/private-document/added/1").data.endswith(b"private-photo")
+assert emp.get("/private-document/added/2").data.endswith(b"private-card")
+assert lead.get("/private-document/added/2").status_code == 403
+with db() as c:
+    for r in c.execute("select content from private_docs"):
+        assert b"private-" not in r[0]
+    assert (
+        c.execute(
+            "select count(*) from employee_audit where action='document' and user=?",
+            (person,),
+        ).fetchone()[0]
+        >= 6
+    )
+report = lead.get("/people?export=csv&q=person@example.org").data.decode("utf-8-sig")
+rows = list(csv.reader(StringIO(report)))
+assert len(rows) == 2 and len(rows[0]) == len(rows[1])
+assert rows[1][rows[0].index("SSN Card")] == "Submitted"
+assert (
+    "private-" not in report
+    and "987654321" not in report
+    and "Direct Deposit" not in report
+)
+print(
+    "PASS employee register, scoped CSV, original and supplemental ID documents, encryption and access restrictions"
+)
+due = (cert.today() + timedelta(days=10)).isoformat()
+future = (cert.today() + timedelta(days=180)).isoformat()
+args = dict(kind="Food Handler", sid=sid)
+post(emp, center, 403, **args, action="date", expires=due, previous="2031-04-30")
+post(lead, center, **args, action="date", expires=due, previous="2031-04-30")
+post(lead, center, **args, action="Completed")
+for cl in (emp, admin, lead):
+    assert "Due soon" in cl.get("/").text
+assert "Due soon" not in away.get("/").text
+assert person in admin.get("/people?cert=Due+soon&active=1&export=csv").text
+post(emp, center, 400, kind="Food Handler", action="upload", files=pdf())
+post(emp, center, kind="Food Handler", action="upload", expires=future, files=pdf())
+assert "Due soon" in emp.get("/").text
+with db() as c:
+    new = c.execute(
+        "select max(id) from submissions where user=? and kind='Food Handler'",
+        (person,),
+    ).fetchone()[0]
+    assert new != sid
+post(admin, center, kind="Food Handler", sid=new, action="Completed")
+assert "Due soon" not in emp.get("/").text
+assert emp.get("/cert-file/%s/1" % new).data.startswith(b"%PDF")
+assert due in emp.get(center).text and future in emp.get(center).text
+post(
+    admin,
+    center,
+    kind="ABC RBS",
+    action="upload",
+    expires=(cert.today() - timedelta(days=1)).isoformat(),
+    files=pdf(),
+)
+assert "Expired" in emp.get("/").text
+assert person in admin.get("/people?cert=Expired&export=csv").text
+print(
+    "PASS calendar month, leap year, correction, approval, pending renewal, history, employee and manager alerts"
+)

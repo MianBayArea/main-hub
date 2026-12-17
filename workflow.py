@@ -2,6 +2,24 @@ import json, re
 from flask import abort, request, session, redirect, send_file
 from io import BytesIO
 
+STANDARD_CERTS = ("Food Handler", "Sexual Harassment", "ABC RBS")
+PRIVATE_DOCS = ("Photo ID", "SSN Card")
+
+
+def blocked(name):
+    return name.strip().casefold() in {
+        "photo id",
+        "ssn card",
+        "ssn",
+        "social security card",
+        "i-9",
+        "w-4",
+        "de 4",
+        "voided check",
+        "handbook",
+    }
+
+
 PERSONAL = "first_name last_name middle_name preferred_name email phone address unit city state zip dob".split()
 BANK = "bank holder account_type routing account dd_signature dd_ack".split()
 
@@ -9,10 +27,16 @@ BANK = "bank holder account_type routing account dd_signature dd_ack".split()
 def normalize(raw):
     steps = json.loads(raw)
     for i, s in enumerate(steps):
+        legacy = "kind" not in s
         if "kind" not in s:
             s["kind"] = ["identity", "deposit", "form", "form", "handbook"][i]
             if i == 1:
                 s["docs"] = [dict(name="Voided Check", required=False)]
+        for x in s["docs"]:
+            x["certificate"] = not blocked(x["name"]) and (
+                x["name"] in STANDARD_CERTS
+                or bool(x.get("certificate", legacy and i == 3))
+            )
         s.setdefault("fields", [])
         if i == 0 and not s["fields"]:
             s["fields"] = [
@@ -75,6 +99,8 @@ def check(steps):
             name = x["name"].strip()
             if not name or name in files or len(name) > 100:
                 abort(400, "Use unique document names")
+            if blocked(name) and x.get("certificate"):
+                abort(400, "Private or tax documents cannot be certificates")
             files.add(name)
             x["name"] = name
 
@@ -107,8 +133,11 @@ def bank_ok(d, form):
         d.get("direct_deposit") == "yes"
         and all(d.get(k, "").strip() for k in BANK)
         and d["dd_ack"] == "yes"
-        and d["account_type"] in ("Checking","Savings")
-        and all(form.get(k)==d[k]==form.get("confirm_"+k) for k in ("routing","account"))
+        and d["account_type"] in ("Checking", "Savings")
+        and all(
+            form.get(k) == d[k] == form.get("confirm_" + k)
+            for k in ("routing", "account")
+        )
         and re.fullmatch("[0-9]{9}", d["routing"])
         and re.fullmatch("[0-9]{4,17}", d["account"])
     )
@@ -249,6 +278,10 @@ const opened=new Set([flow[0]]);function draw(){root.replaceChildren();flow.forE
  let locked=['first_name','last_name','email'].includes(x.key);
  field(row,x,doc?'name':'label',doc?'Document':'Field · '+x.key);
  if(doc){
+ if(!['Photo ID','SSN Card','I-9','W-4','DE 4','Voided Check'].includes(x.name)){
+ let cert=field(row,x,'certificate','Certificate · expiration date','checkbox');
+ if(['Food Handler','Sexual Harassment','ABC RBS'].includes(x.name))cert.disabled=true;
+ }
  let a=node(node(row,'label','Template · PDF/JPG/PNG'),'input');a.type='file';a.name='tpl'+i+'_'+j;
  if(uploads.has(x))a.files=uploads.get(x);a.onchange=()=>uploads.set(x,a.files);
  if(x.template){node(row,'a','Template #'+x.template).href='/form-template/'+x.template;btn(row,'Detach',()=>{delete x.template;uploads.delete(x)})}
