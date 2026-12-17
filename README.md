@@ -1,39 +1,30 @@
-V1.6 test upgrade. Replace app.py. Existing SQLite database is migrated additively. Back up first; use persistent DATA_DIR on Railway volume (photos stored in SQLite). Admin creates suppliers and grants extra store access in Operations. AI extraction is optional, manually triggered by reviewer; set OPENAI_API_KEY and DELIVERY_AI_MODEL to a supported vision model. Increase Gunicorn timeout if necessary. No API key is included. Manual item review uses JSON; no automatic unit conversion, duplicate detection, credit tracking or PDF upload yet. Only JPEG/PNG. Syntax checked, Flask runtime and API not tested. Existing onboarding remains test-only for sensitive forms.
+# MIAN Operations V1.12.1 Full Upgrade
 
-V1.7.1: parent module links open their dashboards directly; no duplicate module heading link inside the module summary. Existing sidebar already uses parent links with feature-only children. Main Dashboard selected state and HR nested route highlighting updated. No database changes. Python syntax checked; Flask/browser runtime not tested.
+2026-12-17 · 从 V1.12.0 升级 · Flask / SQLite / Railway
 
-V1.8.1 Hotfix: fixes duplicate stores template argument in Toast Integration, isolates Toast summary errors from main dashboard, and keeps Operations navigation expanded on Toast settings. No destructive migration. Actual production traceback unavailable; Flask runtime and live Toast tests not performed (Flask unavailable locally). Back up database before deployment. If error persists, collect Railway Deploy Logs traceback.
+## 部署步骤
 
-V1.8.2: Test Connection, Partners API discovery with manual GUID fallback, verified mapping, removal retaining history, last sync and HTTP status messages. Live API and Flask runtime not tested.
+1. 在原 Railway 服务确认 Volume 已挂载，记录 DATA_DIR 实际路径，确认该路径下存在原 mian.db。安排暂停写入，完成可恢复的 Volume 快照或 SQLite 一致性备份，并保留原 Git 提交号。不要把运行中的数据库单文件直接复制到 GitHub。
+2. 保留现有 Variables，特别是 DATA_DIR、SECRET_KEY、ONBOARDING_ENCRYPTION_KEY、Toast 凭据和其他集成参数。不要重新生成密钥或改变 ADMIN_RESET_VERSION。ZIP 不含任何线上密钥或数据库。全新空库可设置 ADMIN_PASSWORD，未配置时首次生成的密码仅存放于 DATA_DIR/.initial-admin，使用后请更改并移除该文件。已有账户不依赖该文件。
+3. 解压 ZIP，在原 GitHub 私有仓库的服务根目录一次性提交全部文件。app.py、wizard.py、portal.py、workflow.py、toast_bridge.py、requirements.txt、railway.toml 必须在同一层。不要只上传 ZIP 或只替换 app.py。requirements-test.txt 仅用于测试。
+4. 使用原 Railway 服务和原 Volume 部署，维持单副本和 railway.toml 中的单 worker。Gunicorn 启动时自动建表、建立原始资料快照并保留旧版本关联，无需手动执行 SQL。原有部署若配置了自定义启动命令，核对其入口为 app:app。
+5. 登录后先核对员工数量、在途邀请、旧附件解密、门店授权及 Toast 映射。若出现新空库，立即停止写入，检查卷和 DATA_DIR。不要用新密钥尝试覆盖旧文件。以测试身份验证新邀请和审批后再对员工开放。
 
-V1.8.3: Finance reports, Settings integrations, four-store migration, text fact sheets with visibility and history. Back up database before deploy. Existing duplicate old/new store names are not merged automatically. Attachments, acknowledgments, template editor and live API validation pending. Flask unavailable locally.
+## 后台设置与员工操作
 
-## V1.8.4 Employee Records
-Employee directory remains at HR > Employees. Profile tabs, persistent employee ID, personal and job details, audit events, and admin-only compensation/disciplinary/performance notes. Existing onboarding, training and punch records are linked by username. Additive SQLite migration. Back up the database before deployment. Cross-store HR authorization and file attachments are not implemented; delivery access remains separate. Compensation is notes only, not payroll calculations. Python and static Jinja template parsing checked; Flask runtime unavailable in this environment.
+- **Settings → Onboarding Builder** 展开步骤编辑。创建账户位于首步，姓名和邮箱必填，密码至少 10 位。其他步骤可删除、隐藏或用箭头调整顺序，可添加普通表单、银行授权或手册。单个流程最多 60 步。可添加文本、日期、数字、电话、邮箱、下拉字段，选择 Required。下拉选项用英文逗号分隔。模板支持 PDF、JPEG、PNG，每个文件最多 10 MB，单次请求总限额 24 MB。大模板可分次保存草稿。
+- **条件** 在 Show if 填 dept、role、store、direct_deposit 或前一步显示的字段 ID，Equals 填精确值，如 FOH 或 yes。空白表示始终显示。条件支持步骤、字段与附件。预览列出所有步骤，包括隐藏项，实际邀请按条件过滤。文档名称须唯一。银行步骤的附件只对 Yes 显示。员工每类可传 10 个文件。
+- **版本** Save draft 不影响员工。Save & preview 保存后可逐页查看。Publish 创建新版本。首次打开邀请时锁定版本，旧草稿继续原流程。Restore to draft 后需重新发布才会生效。首步密码设置前请在同一浏览器操作，换设备可能重置未保护的首步草稿。设置密码后可重新打开原链接恢复。旧草稿升级后可能需再次输入密码。
+- **Settings → Delivery Notes access** 可对个人选择 Default、Enabled、Disabled。默认允许 Admin、Store Lead 及原有门店授权人员。显式开关优先，保留原有门店范围。Manage stores 管理额外门店。普通员工查看自己提交的单据。
+- **My Onboarding** 展示原始资料、附件和签名历史。银行账号和路由号掩码显示。历史员工缺少原始向导时，以升级时现存 intake 为快照，无法补回旧版未保存或已覆盖的内容。新手册在 HR → Employee Handbook 发布，员工登录或刷新页面后按最近签署语言收到站内提醒，签署后保留历史版本。没有签署记录时提示最新发布的版本。默认流程首次使用前先发布手册。
+- **My Profile** 修改登录名或密码需要当前密码。员工 ID、档案关联及邀请历史保持原值。登录名改变后使用新名称登录。
+- **Direct Deposit** 在 My Onboarding 进入。修改需要当前密码、签名、授权。新申请独立加密，保留历史。Admin 在员工档案中设置 Office Manager 角色。该角色可查看所有门店的完整银行申请，应只分配给获授权的薪资人员。两类审核人在系统内看到待办，依次 Approve 和 Mark active 或 Return，禁止自审。新请求替代旧待审请求。旧向导银行数据继续保存在原加密档案，不自动生成新的付款指令。站内通知不发送短信或邮件，审核状态不会自动修改 Toast Payroll 或执行银行转账。
+- **工时** 注册后选择 Yes 可添加多条未打卡班次，提交进入原有打卡审核流程。选择 No 直接进入首页。
 
-## V1.8.5
-Redesigned existing employee form. Login optional; accountless records cannot yet be activated later. Additional store access applies to delivery notes only. Hourly rate is an admin-only note. Python compilation passed; Flask runtime unavailable locally. Back up database before deployment.
+## 回滚
 
-## V1.8.6
-Scoped Add Existing Employee layout: two columns on desktop, one on mobile, separate cards and consistent fields. No database or POST logic changes. Browser/runtime verification not performed.
+停止写入，先保存当前数据库副本。回退旧代码前评估新版本邀请和新增记录。旧版无法解释新流程、登录别名和独立权限，需配套恢复升级前快照及同一套密钥。恢复会丢失快照之后的写入，先核对并安排补录。仅切换 Git 提交无法回滚数据库。
 
-## V1.8.7
-Onboarding Invitations UI: labeled fields, responsive cards, explicit validity days, invitation history. No schema changes. Python compile and isolated Jinja rendering passed; full Flask/browser testing not performed.
+## 测试
 
-## V1.8.8 — Invitation sharing
-SMS and email open the device's messaging apps; manual sending is required. Email remains required for login. Phone is required for SMS/Both and is not stored. Copy/share available immediately after creation. Raw tokens are not retained; history supports regeneration (revokes old link, new 7-day validity), not retrieval of the original link. No database schema changes. No delivery/open tracking added. Python syntax checked; Flask and device/browser testing not performed.
-
-## V1.9.0 TEST ONLY
-Upload all files. Back up persistent DATA_DIR first. Set stable SECRET_KEY and ONBOARDING_ENCRYPTION_KEY (Fernet URL-safe base64 32-byte key, generated securely); do not rotate or lose key. Publish handbook before testing. Use fictional data only: production security review, identity verification, complete Spanish translation, certificate follow-up, payroll integration and browser tests are outstanding. Admin file review at /hr/onboarding-files. Existing deposit module remains demo; new bank data encrypted in wizard draft, not available in payroll UI. Resume password is account password. No automatic migration of revoked invitation drafts. Toast bridge preserved unchanged. Python compile only.
-
-## V1.9.1
-First invitation opens Personal Information; password created at bottom on Continue. Same session resumes draft; other sessions require password after creation. Before password creation a different session resets the unprotected draft to invitation defaults. Password excluded from autosave. Syntax checked only; Flask/browser tests unavailable. Test data only.
-
-## V1.10.0 UI test increment
-Compact onboarding fields, responsive grid, compact camera/file controls, handbook route guard correction and invalid Fernet key diagnostic. No schema changes. Dynamic builder, file previews/deletion, and full browser tests are not implemented. Retain existing encryption key. Test with dummy data only.
-
-V1.10.1: fix CSS media query colliding with Jinja comment delimiter. No schema or key changes. Python compilation and wizard template parsing passed. Flask runtime unavailable.
-
-V1.10.2: multi-attachment preview/delete/replace, 10 files per kind, 10 MB each, PDF/JPEG/PNG only; protected draft previews. Syntax and Jinja checked, no Flask runtime test. Back up database.
-
-V1.11.0 partial builder: editable titles, instructions, tax/certificate lists, draft/publish and version pinning on first start. Fixed five steps; no arbitrary fields, reorder, templates or scope rules. Runtime not tested.
+详见 TEST-REPORT.md。升级包包含 verify.py。请在独立环境执行测试，避免真实员工资料进入测试库。
