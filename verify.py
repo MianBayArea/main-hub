@@ -244,7 +244,18 @@ with sync_playwright() as pw:
         p.locator('[data-day="'+value+'"]').tap()
         assert field(name).input_value()==value
         assert not p.locator('dialog[open]').count()
+    def fits():
+        issues=p.evaluate("""()=>[...document.querySelectorAll('main input,main select,main textarea,main .calendar-open')].filter(el=>{
+        let box=el.closest('.upload-row,.shift,section')||el.parentElement;
+        let b=box.getBoundingClientRect(),r=el.getBoundingClientRect();
+        return r.width&&r.height&&el.type!=='file'&&(r.right>b.right+1||r.left<b.left-1||r.right>innerWidth+1)
+        }).map(el=>el.name||el.className)""")
+        assert not issues,issues
     p.goto(base + path)
+    for width,height in [(320,700),(375,812),(430,932),(844,390),(390,844)]:
+        p.set_viewport_size(dict(width=width,height=height))
+        fits()
+        if width<500:assert field('address').bounding_box()['width']>width*.74
     pick('dob','1990-01-01')
     for k, v in dict(
         phone="1234567890",
@@ -256,6 +267,20 @@ with sync_playwright() as pw:
         confirm_password="test-password",
     ).items():
         field(k).fill(v)
+    field("password").focus()
+    p.evaluate("""()=>{Object.defineProperty(visualViewport,'height',{configurable:true,value:295});visualViewport.dispatchEvent(new Event('resize'))}""")
+    p.wait_for_timeout(420)
+    for key in ['password','confirm_password']:
+        field(key).focus()
+        p.wait_for_timeout(180)
+        r=field(key).bounding_box()
+        assert 15<r['y'] and r['y']+r['height']<285,r
+    p.locator('.secret-line button').last.tap()
+    assert field('confirm_password').get_attribute('type')=='text'
+    p.locator('.secret-line button').last.tap()
+    assert field('confirm_password').get_attribute('type')=='password'
+    p.evaluate("""()=>{delete visualViewport.height;visualViewport.dispatchEvent(new Event('resize'))}""")
+    field("confirm_password").focus()
     nextstep("Direct Deposit")
     assert p.locator("#ui-language").input_value() == "en"
     p.locator("[name=direct_deposit][value=yes]").check()
@@ -347,6 +372,8 @@ with sync_playwright() as pw:
     upload(2, ["four", "five"])
     nextstep("Training & Certificates")
     upload(0, ["safety"])
+    fits()
+    p.screenshot(path='/tmp/certs125.png',full_page=True)
     pick("expiry_0","2031-04-30")
     nextstep("Other Document")
     choose(0,0,[dict(name='id.jpg',mimeType='image/jpeg',buffer=b'\xff\xd8\xffphoto')])
@@ -358,11 +385,19 @@ with sync_playwright() as pw:
     nextstep("Registration Successful")
     field("choice").select_option("yes")
     assert p.evaluate("document.documentElement.scrollWidth<=innerWidth")
+    fits()
+    p.screenshot(path='/tmp/hours125.png',full_page=True)
     pick('day','2026-12-16')
     for k, v in dict(start="09:00", end="13:00", meal="none").items():
         field(k).fill(v)
     p.get_by_text("Submit & Continue").click()
     p.wait_for_url(base + "/")
+    assert p.locator('main > :first-child').get_attribute('id')=='my-progress'
+    assert p.locator('#my-progress .action').count()==1
+    assert p.locator('#my-progress .review').count()>=3
+    assert p.locator('#my-progress .optional').count()>=2
+    p.screenshot(path='/tmp/home125.png',full_page=True)
+    print('PASS 320–430px, landscape, simulated keyboard, progress first and status groups')
     assert 'Signature required' in p.locator('body').inner_text()
     with db() as c:
         assert c.execute("select count(*) from submissions where kind='Handbook'").fetchone()[0]==0
@@ -396,6 +431,10 @@ with sync_playwright() as pw:
     field("password").fill("test-password")
     p.locator("button").first.click()
     p.wait_for_url(base + "/")
+    p.goto(base+'/progress')
+    assert not p.locator('#account-menu').is_visible()
+    p.locator('#menu-button').tap()
+    assert p.locator('#account-menu').is_visible()
     p.goto(base + "/people")
     assert p.locator(".sheet tbody tr").count() >= 4
     assert p.locator(".sheet").evaluate("e=>e.scrollWidth>e.clientWidth")

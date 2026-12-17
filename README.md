@@ -1,6 +1,12 @@
-# MIAN Operations V1.12.4 Full Upgrade
+# MIAN Operations V1.12.5 Full Upgrade
 
-2026-12-17 · 从 V1.12.3 升级 · Flask / SQLite / Railway
+2026-12-17 · 从 V1.12.4 升级 · Flask / SQLite / Railway
+
+## V1.12.5 员工首页和手机表单
+
+- 先备份数据库和附件。保留原 Railway Volume、DATA_DIR、全部变量和密钥，提交解压后的所有文件，包括 onboarding_progress.py。本次从 1.12.4 升级无新增表结构，无需重新发布流程。保存草稿后刷新旧页面。
+- 员工首页顶部展示本人入职进度和下一步操作。已提交数包含待审核项，不代表审核通过。未提交的选填项单列。团队进度仍按管理权限查看。
+- 调整窄屏表单、日期和时间框、密码显示及键盘避让。上线后请用实际 iPhone 验证横竖屏及键盘切换。
 
 ## V1.12.4 手机端更新
 

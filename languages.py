@@ -12,7 +12,22 @@ main .pay-choice input[type=radio],#wizard .pay-choice input[type=radio]{margin:
 .bank-grid input,.bank-grid select{width:100%;margin-bottom:2px!important}
 @media(max-width:570px){.bank-grid{grid-template-columns:1fr}header span{width:100%;font-size:13px}header b{font-size:15px!important}header #ui-language{font-size:16px}}
 </style><select id="ui-language" aria-label="Language / 语言 / Idioma" translate="no"><option value="en">English</option><option value="zh-CN">简体中文</option><option value="es">Español</option></select>"""
-STRINGS = """I will read and sign the Employee Handbook later.|我会稍后阅读并签署员工手册。|Leeré y firmaré el manual del empleado más tarde.
+STRINGS = """Your next steps|需要你处理|Tus próximos pasos
+Waiting for review|等待审核|En espera de revisión
+Other items|其他项目|Otros elementos
+No action needed|目前无需操作|No se requiere ninguna acción
+If applicable|如适用|Si corresponde
+Optional|选填|Opcional
+Signature required|待签署|Firma requerida
+Signed|已签署|Firmado
+Contact HR|联系人事|Contactar a RR. HH.
+Use at least 10 characters.|密码至少需要 10 个字符。|Usa al menos 10 caracteres.
+Passwords do not match.|两次输入的密码不一致。|Las contraseñas no coinciden.
+Show|显示|Mostrar
+Hide|隐藏|Ocultar
+Menu|菜单|Menú
+ZIP Code|邮政编码|Código postal
+I will read and sign the Employee Handbook later.|我会稍后阅读并签署员工手册。|Leeré y firmaré el manual del empleado más tarde.
 You can sign later in My Onboarding.|之后可在“我的入职档案”中完成签署。|Puedes firmar después en Mi incorporación.
 Pending signature|待签署|Firma pendiente
 Take Photo|拍照|Tomar foto
@@ -470,7 +485,7 @@ Save Mapping|保存映射|Guardar asignación
 Manual Sync|手动同步|Sincronización manual
 Store Information & Resources|门店信息和资源|Información y recursos de la tienda
 I have reviewed and understood this item.|我已阅读并理解本项内容。|He leído y comprendido este punto."""
-CLIENT='<script src="/interface-v1124.js"></script>'
+CLIENT='<script src="/interface-v1125.js"></script>'
 catalog={en.lower():[zh,es] for en,zh,es in (line.split('|') for line in STRINGS.splitlines())}
 SCRIPT=r"""(()=>{
 const dict=DICTIONARY, picker=document.getElementById('ui-language');
