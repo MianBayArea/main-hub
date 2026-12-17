@@ -7,3 +7,6 @@ V1.8.1 Hotfix: fixes duplicate stores template argument in Toast Integration, is
 V1.8.2: Test Connection, Partners API discovery with manual GUID fallback, verified mapping, removal retaining history, last sync and HTTP status messages. Live API and Flask runtime not tested.
 
 V1.8.3: Finance reports, Settings integrations, four-store migration, text fact sheets with visibility and history. Back up database before deploy. Existing duplicate old/new store names are not merged automatically. Attachments, acknowledgments, template editor and live API validation pending. Flask unavailable locally.
+
+## V1.8.4 Employee Records
+Employee directory remains at HR > Employees. Profile tabs, persistent employee ID, personal and job details, audit events, and admin-only compensation/disciplinary/performance notes. Existing onboarding, training and punch records are linked by username. Additive SQLite migration. Back up the database before deployment. Cross-store HR authorization and file attachments are not implemented; delivery access remains separate. Compensation is notes only, not payroll calculations. Python and static Jinja template parsing checked; Flask runtime unavailable in this environment.
