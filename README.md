@@ -3,3 +3,5 @@ V1.6 test upgrade. Replace app.py. Existing SQLite database is migrated additive
 V1.7.1: parent module links open their dashboards directly; no duplicate module heading link inside the module summary. Existing sidebar already uses parent links with feature-only children. Main Dashboard selected state and HR nested route highlighting updated. No database changes. Python syntax checked; Flask/browser runtime not tested.
 
 V1.8.1 Hotfix: fixes duplicate stores template argument in Toast Integration, isolates Toast summary errors from main dashboard, and keeps Operations navigation expanded on Toast settings. No destructive migration. Actual production traceback unavailable; Flask runtime and live Toast tests not performed (Flask unavailable locally). Back up database before deployment. If error persists, collect Railway Deploy Logs traceback.
+
+V1.8.2: Test Connection, Partners API discovery with manual GUID fallback, verified mapping, removal retaining history, last sync and HTTP status messages. Live API and Flask runtime not tested.

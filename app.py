@@ -553,6 +553,10 @@ def toast_request(path,token=None,payload=None,guid=None):
  with urllib.request.urlopen(req,timeout=15) as r: return json.load(r)
 def toast_token():
  return toast_request('/authentication/v1/authentication/login',payload={'clientId':os.environ['TOAST_CLIENT_ID'],'clientSecret':os.environ['TOAST_CLIENT_SECRET'],'userAccessType':'TOAST_MACHINE_CLIENT'})['token']['accessToken']
+def toast_locations(token):
+ rows=toast_request('/partners/v1/restaurants',token)
+ if not isinstance(rows,list): raise ValueError('Unexpected location response')
+ return {r['restaurantGuid']: ' — '.join(str(x) for x in (r.get('restaurantName'),r.get('locationName')) if x) or r['restaurantGuid'] for r in rows if not r.get('deleted') and re.fullmatch(r'[0-9a-fA-F-]{36}',str(r.get('restaurantGuid','')))}
 def toast_money(v): return int((Decimal(str(v or 0))*100).quantize(Decimal('1'),rounding=ROUND_HALF_UP))
 def toast_aggregate(orders):
  net=tax=tips=count=0; items={}
@@ -574,14 +578,21 @@ def toast_aggregate(orders):
 @app.route('/toast/settings',methods=['GET','POST'])
 def toast_settings():
  if user()['role']!='Admin': abort(403)
- msg=''
+ msg=''; locations={}
  if request.method=='POST':
-  action=request.form.get('action'); store=request.form.get('store'); guid=request.form.get('guid','').strip()
+  action=request.form.get('action'); store=request.form.get('store'); guid=(request.form.get('guid') or request.form.get('manual_guid','')).strip()
   try:
    if action=='map':
     if store not in active_stores() or not re.fullmatch(r'[0-9a-fA-F-]{36}',guid): raise ValueError('Invalid store or GUID')
+    info=toast_request('/restaurants/v1/restaurants/'+guid,toast_token(),guid=guid)
+    if not isinstance(info,dict) or not info.get('general'): raise ValueError('Restaurant verification failed')
     with db() as c: c.execute('INSERT INTO toast_mapping VALUES (?,?) ON CONFLICT(store) DO UPDATE SET guid=excluded.guid',(store,guid))
-    msg='Mapping saved.'
+    msg='Mapping saved: '+str(info['general'].get('name','Verified restaurant'))
+   elif action=='fetch':
+    locations=toast_locations(toast_token()); msg=str(len(locations))+' authorized locations found.'
+   elif action=='unmap':
+    with db() as c: c.execute('DELETE FROM toast_mapping WHERE store=?',(store,))
+    msg='Mapping removed. Historical sales retained.'
    elif action=='test': toast_token(); msg='Authentication succeeded; store access not yet verified.'
    elif action=='sync':
     day=datetime.date.fromisoformat(request.form['day']).isoformat()
@@ -600,9 +611,12 @@ def toast_settings():
     net,tax,tips,count,items=toast_aggregate(orders)
     with db() as c: c.execute('INSERT OR REPLACE INTO toast_daily VALUES (?,?,?,?,?,?,?,?)',(store,day,net,tax,tips,count,json.dumps(items),now()))
     msg='Sync completed: '+str(count)+' orders. Reconcile with Toast before use.'
+  except urllib.error.HTTPError as e: msg='Toast HTTP '+str(e.code)+'. '+('Check credentials.' if e.code==401 else 'Check scopes and location access. For location discovery, use the GUID in the Toast activation email if access is denied.' if e.code==403 else 'Check API availability and retry.')
   except Exception as e: msg='Operation failed ('+type(e).__name__+'). Check credentials, scopes, mapping and API availability.'
- with db() as c: mappings=c.execute('SELECT * FROM toast_mapping').fetchall()
- return page('Toast Integration','''<p>{{msg}}</p><section><h2>Connection</h2><p>{{'Credentials configured' if configured else 'Configure TOAST_CLIENT_ID and TOAST_CLIENT_SECRET in Railway Variables.'}}</p><form method="post">'''+TOKEN+'''<button name="action" value="test">Test Authentication</button></form></section><section><h2>Store Mapping</h2>{% for m in mappings %}<p>{{m.store}} · {{m.guid}}</p>{% endfor %}<form method="post">'''+TOKEN+'''<select name="store">{% for s in stores %}<option>{{s}}</option>{% endfor %}</select><input name="guid" required placeholder="Toast restaurant GUID"><button name="action" value="map">Save Mapping</button></form></section><section><h2>Manual Sync</h2><form method="post">'''+TOKEN+'''<select name="store">{% for m in mappings %}<option>{{m.store}}</option>{% endfor %}</select><input type="date" name="day" required value="{{today}}"><button name="action" value="sync">Sync Business Day</button></form></section>''',msg=msg,configured=bool(os.getenv('TOAST_CLIENT_ID') and os.getenv('TOAST_CLIENT_SECRET')),mappings=mappings,stores=active_stores(),today=datetime.datetime.now(ZoneInfo('America/Los_Angeles')).date().isoformat())
+ with db() as c:
+  mappings=c.execute('SELECT * FROM toast_mapping').fetchall()
+  last=dict(c.execute('SELECT store,MAX(stamp) FROM toast_daily GROUP BY store').fetchall())
+ return page('Toast Integration','''<p role="status">{{msg}}</p><section><h2>API Connection</h2><p>{{'Credentials configured' if configured else 'Configure TOAST_CLIENT_ID and TOAST_CLIENT_SECRET in Railway Variables.'}}</p><form method="post">'''+TOKEN+'''<button name="action" value="test">Test Connection</button> <button name="action" value="fetch">Fetch Toast Locations</button></form></section><section><h2>Store Mapping</h2><form method="post">'''+TOKEN+'''<label>MIAN Store</label><select name="store" required><option value="">Select store</option>{% for s in stores %}<option>{{s}}</option>{% endfor %}</select>{% if locations %}<label>Toast Restaurant</label><select name="guid" required><option value="">Select Toast restaurant</option>{% for g,n in locations.items() %}<option value="{{g}}">{{n}}</option>{% endfor %}</select>{% else %}<label>Toast Restaurant GUID</label><input name="manual_guid" required placeholder="GUID from Toast activation email"><small>Fetch locations above or enter the GUID manually.</small>{% endif %}<p><button name="action" value="map">Save Mapping</button></p></form></section><section><h2>Mapped Stores</h2>{% for m in mappings %}<div class="store-row"><div class="store-info"><b>{{m.store}}</b><small>{{m.guid}}</small><small>Last synced: {{last.get(m.store) or '—'}}</small></div><form method="post" onsubmit="return confirm('Remove mapping? Historical sales will be retained.')">'''+TOKEN+'''<input type="hidden" name="store" value="{{m.store}}"><button class="icon-btn danger" name="action" value="unmap">Remove</button></form></div>{% else %}<p>No mapped stores.</p>{% endfor %}</section><section><h2>Manual Sync</h2><form method="post">'''+TOKEN+'''<select name="store" required>{% for m in mappings %}<option>{{m.store}}</option>{% endfor %}</select><input type="date" name="day" required value="{{today}}"><button name="action" value="sync" {% if not mappings %}disabled{% endif %}>Sync Business Day</button></form></section>''',msg=msg,configured=bool(os.getenv('TOAST_CLIENT_ID') and os.getenv('TOAST_CLIENT_SECRET')),mappings=mappings,locations=locations,last=last,today=datetime.datetime.now(ZoneInfo('America/Los_Angeles')).date().isoformat())
 @app.get('/operations/sales')
 @app.get('/operations/product-mix')
 def toast_sales():
