@@ -17,3 +17,5 @@ V1.3.1: Warm red theme, collapsible management navigation and module overview ca
 V1.4 test: additive store registry migration, inline handbook PDF and signature history, employee bottom navigation, non-saving tax form demos. Not production tax/I-9 forms. Back up persistent database before deployment.
 
 V1.4.1: shared select styling, employee labels and store list. Jinja sample rendering passed; Flask runtime not tested. No schema changes.
+
+V1.5: Employee directory, profile management, invitation-linked records. Existing username remains record key. Test only; backup database. Flask runtime and browser not verified.
