@@ -357,18 +357,22 @@ _STORE_LABELS = {"BV": "Bloom & Vine", "MP": "MP Milpitas",
 # MP 面点 mapping (validated against Toast report MP_面点销量 2026-12-17).
 # (product, exact displayNames, keyword fallback, pieces per portion)
 _MIANDIAN = [
+    # keyword fallback: list of alternatives, each a tuple of substrings
+    # that must ALL appear (real Toast names vary in word order/punctuation)
     ("虾三鲜", ["Shrimp Chive Pork 12pcs", "Frozen Pork Shrimp Chive 30pcs"],
-     ("shrimp chive", "pork shrimp chive"), 12),
+     [("shrimp", "chive")], 12),
     ("猪肉白菜", ["Steamed Napa Pork 6pcs", "Frozen Napa Cabbage Pork 30pcs"],
-     ("napa pork", "napa cabbage pork"), 6),
+     [("napa",)], 6),
     ("素饺", ["Five-Ingredient Vegetable 12pcs"],
-     ("five-ingredient vegetable", "five ingredient vegetable"), 12),
-    ("和牛洋葱", ["Frozen Wagyu Onion 30pcs"], ("wagyu",), 30),
+     [("five", "vegetable"), ("vegetable", "dumpling")], 12),
+    ("和牛洋葱", ["Frozen Wagyu Onion 30pcs"], [("wagyu",)], 30),
     ("鸡肉玉米", ["Froze Chicken Corn 30pcs", "Frozen Chicken Corn 30pcs"],
-     ("chicken corn",), 30),
-    ("虾饺", ["HK Har Gow 4pcs"], ("har gow",), 4),
-    ("烧麦", ["HK Siu Mai 4pcs"], ("siu mai",), 4),
-    ("叉烧包", ["Steamed BBQ Pork Bao 3pcs"], ("bbq pork bao",), 3),
+     [("chicken", "corn")], 30),
+    ("虾饺", ["HK Har Gow 4pcs"], [("har gow",), ("hargow",)], 4),
+    ("烧麦", ["HK Siu Mai 4pcs"],
+     [("siu mai",), ("shu mai",), ("shao mai",), ("shumai",)], 4),
+    ("叉烧包", ["Steamed BBQ Pork Bao 3pcs"],
+     [("bbq pork",), ("char siu",)], 3),
 ]
 # Outside the MP_面点销量 report filter: never counted.
 _MIANDIAN_EXCLUDE = ("shanghai", "glutinous", "sticky rice", "糯米",
@@ -453,13 +457,13 @@ def _miandian_totals(items_by_name):
         hit = exact_map.get(low)
         if not hit:
             for name, _exact, keywords, pcs in _MIANDIAN:
-                if any(k in low for k in keywords):
+                if any(all(k in low for k in alt) for alt in keywords):
                     hit = (name, pcs)
                     break
         if not hit:
             continue
         name, default_pcs = hit
-        m = _re.search(r"(\d+)\s*pcs", low)
+        m = _re.search(r"(\d+)\s*pcs?\b", low)
         pcs = int(m.group(1)) if m else default_pcs
         qty = float(data.get("items") or 0)
         totals[name]["portions"] += qty
