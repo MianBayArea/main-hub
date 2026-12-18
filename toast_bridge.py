@@ -230,7 +230,12 @@ def toast_today():
         try:
             stores[code] = store_summary(code, guid, business_date)
         except urllib.error.HTTPError as exc:
-            stores[code] = {"status": "error", "http": exc.code}
+            try:
+                detail = exc.read().decode("utf-8", "replace")[:500]
+            except Exception:
+                detail = ""
+            stores[code] = {"status": "error", "http": exc.code,
+                            "detail": detail}
         except Exception as exc:  # keep other stores usable
             stores[code] = {"status": "error", "detail": type(exc).__name__}
     return jsonify({"business_date": business_date, "stores": stores})
