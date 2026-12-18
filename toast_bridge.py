@@ -144,7 +144,7 @@ def aggregate_orders(orders):
     return {"orders": count,
             "payments_total": round(payments_total, 2),
             # Calibrated 2026-12-16 BV vs Toast Web Sales Summary.
-            "net_sales": round(payments_total - tax - deferred - payment_tips, 2),
+            "net_sales": round(payments_total - tax - deferred, 2),
             "payment_tips": round(payment_tips, 2),
             "cash_tips": round(cash_tips, 2),
             "net_sales_est": round(net, 2),
