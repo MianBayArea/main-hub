@@ -27,6 +27,7 @@ clock-in and OT also matched. The *_est components stay in the payload so
 future days can be re-checked against Toast Web.
 """
 import hmac
+import re as _re
 import json
 import os
 import urllib.error
@@ -362,6 +363,82 @@ def toast_today():
     return jsonify({"business_date": business_date, "stores": stores})
 
 
+
+# ---------------------------------------------------------------------------
+# Lark closing data pushed from Mian Dashboard (main-hub has no Lark
+# session). POST /api/toast/closing, Bearer DASHBOARD_TOKEN.
+# Body: {"records": [{"store": "MP"|"CU"|"BV", "date": "YYYY-MM-DD",
+#         "lark_cash": 328.00, "cash_tips": 9.00}, ...]}
+# Stored in memory + a JSON file beside this module. Railway redeploys
+# wipe the file; the Dashboard re-pushes the last 14 days on every
+# refresh (manual + nightly), so it self-heals.
+# ---------------------------------------------------------------------------
+import threading as _threading
+
+_closing_lock = _threading.Lock()
+_closing_data = {}   # (store, date) -> {"lark_cash": x|None, "cash_tips": y|None}
+_CLOSING_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                             "closing_data.json")
+
+
+def _closing_load():
+    try:
+        with open(_CLOSING_FILE) as fh:
+            raw = json.load(fh)
+        for key, val in raw.items():
+            store, _, day = key.partition("|")
+            _closing_data[(store, day)] = val
+    except Exception:
+        pass
+
+
+_closing_load()
+
+
+def _closing_save():
+    try:
+        raw = {f"{k[0]}|{k[1]}": v for k, v in _closing_data.items()}
+        with open(_CLOSING_FILE, "w") as fh:
+            json.dump(raw, fh)
+    except Exception:
+        pass
+
+
+def _closing_get(store, day):
+    return _closing_data.get((store, day.isoformat()))
+
+
+@toast_bp.route("/api/toast/closing", methods=["POST"])
+def toast_closing_push():
+    expected = os.environ.get("DASHBOARD_TOKEN", "")
+    supplied = request.headers.get("Authorization", "").removeprefix("Bearer ")
+    if not expected or not hmac.compare_digest(supplied, expected):
+        return jsonify({"error": "unauthorized"}), 401
+    body = request.get_json(silent=True) or {}
+    records = body.get("records") or []
+    saved = 0
+    with _closing_lock:
+        for r in records:
+            store = str(r.get("store") or "").upper()
+            if store == "MTV":
+                store = "BV"
+            day = str(r.get("date") or "")
+            if store not in ("MP", "CU", "BV") or not _re.fullmatch(
+                    r"\d{4}-\d{2}-\d{2}", day):
+                continue
+            def _num(v):
+                try:
+                    return round(float(v), 2) if v is not None else None
+                except (TypeError, ValueError):
+                    return None
+            _closing_data[(store, day)] = {
+                "lark_cash": _num(r.get("lark_cash")),
+                "cash_tips": _num(r.get("cash_tips"))}
+            saved += 1
+        _closing_save()
+    return jsonify({"ok": True, "saved": saved})
+
+
 # ---------------------------------------------------------------------------
 # Read-only share page: GET /share (PIN protected, auto-updating)
 #
@@ -544,6 +621,22 @@ border-radius:12px;border:1px solid #1d4742;background:#0b1f1e;color:#e6f2f0}
 button{width:100%;margin-top:12px;padding:14px;font-size:16px;border:0;border-radius:12px;
 background:#14b8a6;color:#04211d;font-weight:700;cursor:pointer}
 .err{color:#f87171;text-align:center}.pinbox{max-width:340px;margin:18vh auto 0}
+
+.grid3{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin:8px 0}
+.grid3 .lab{color:#8fb3ad;font-size:13px}
+.grid3 .val{font-size:19px;font-weight:700}
+.grid3 .sub{color:#8fb3ad;font-size:12px}
+.compare{background:#0e2724;border-radius:12px;padding:10px 12px;margin:10px 0}
+.compare .lab{color:#8fb3ad;font-size:13px}
+.compare .val{font-size:17px;font-weight:700}
+.warn{color:#fbbf24}.bad{color:#f87171}
+.tblwrap{overflow-x:auto}
+table.week{width:100%;min-width:640px;border-collapse:collapse}
+table.week th,table.week td{padding:7px 8px;text-align:right;white-space:nowrap}
+table.week th:first-child,table.week td:first-child{text-align:left;position:sticky;left:0;background:#12302d}
+table.week tbody tr:nth-child(even) td{background:#0e2724}
+table.week tbody tr:nth-child(even) td:first-child{background:#0e2724}
+table.week tr.total td{border-top:1px solid #1d4742;font-weight:700}
 """
 
 
@@ -598,31 +691,42 @@ def share_page():
                  for i in range((day - monday).days + 1)]
     prev_days = [d - _timedelta(days=7) for d in week_days]
 
-    def week_totals(days):
+    def week_totals(days, full=False):
         per_store = {}
         for code in _STORE_LABELS:
-            sales = orders = 0.0
+            agg = {"net_sales": 0.0, "orders": 0.0, "cash": 0.0,
+                   "labor_cost": 0.0, "total_hours": 0.0,
+                   "cash_tips": 0.0, "tips_days": 0}
             ok = True
             for d in days:
-                s = _store_day(code, d, full=(d == day))
+                s = _store_day(code, d, full=full or d == day)
                 if "status" in s:
                     ok = False
                     break
-                sales += s.get("net_sales") or 0
-                orders += s.get("orders") or 0
-            per_store[code] = (sales, orders) if ok else None
+                agg["net_sales"] += s.get("net_sales") or 0
+                agg["orders"] += s.get("orders") or 0
+                if full or d == day:
+                    agg["cash"] += s.get("expected_cash_est") or 0
+                    agg["labor_cost"] += s.get("labor_cost") or 0
+                    agg["total_hours"] += s.get("total_hours") or 0
+                closing = _closing_get(code, d)
+                if closing and closing.get("cash_tips") is not None:
+                    agg["cash_tips"] += closing["cash_tips"]
+                    agg["tips_days"] += 1
+            per_store[code] = agg if ok else None
         return per_store
 
     # Prefetch everything in parallel: a Thu/Fri view needs ~8 days x 3
     # stores and sequential Toast calls exceed the worker timeout.
+    # Current week is full (cash + labor for the week table); last week
+    # only needs sales/orders for the comparison.
     from concurrent.futures import ThreadPoolExecutor
-    jobs = {(code, d, d == day) for code in _STORE_LABELS
-            for d in week_days + prev_days}
-    jobs |= {(code, day, True) for code in _STORE_LABELS}
+    jobs = {(code, d, True) for code in _STORE_LABELS for d in week_days}
+    jobs |= {(code, d, False) for code in _STORE_LABELS for d in prev_days}
     with ThreadPoolExecutor(max_workers=12) as pool:
         list(pool.map(lambda j: _store_day(j[0], j[1], full=j[2]), jobs))
 
-    cur_week = week_totals(week_days)
+    cur_week = week_totals(week_days, full=True)
     prev_week = week_totals(prev_days)
     updated = datetime.now(PT).strftime("%m/%d %H:%M")
 
@@ -637,68 +741,123 @@ def share_page():
             if day < today else '<span></span></div>')
     parts.append(nav)
 
-    totals = {"net_sales": 0.0, "orders": 0, "cash": 0.0}
+    def grid(cells):
+        # cells: list of (label, value_html, sub_html)
+        labs = "".join(f'<div class="lab">{c[0]}</div>' for c in cells)
+        vals = "".join(f'<div class="val">{c[1]}</div>' for c in cells)
+        subs = "".join(f'<div class="sub">{c[2]}</div>' for c in cells)
+        return (f'<div class="grid3">{labs}{vals}'
+                + (subs if any(c[2] for c in cells) else "") + "</div>")
+
     for code, label in _STORE_LABELS.items():
         s = _store_day(code, day, full=True)
         if "status" in s:
             parts.append(f'<div class="card"><h2>{label}</h2>'
                          f'<div class="muted">数据暂不可用</div></div>')
             continue
-        totals["net_sales"] += s.get("net_sales") or 0
-        totals["orders"] += s.get("orders") or 0
-        totals["cash"] += s.get("expected_cash_est") or 0
-        missed = s.get("missed_punches") or []
-        missed_txt = ("、".join(
-            f"{_html.escape(m.get('name') or '未知')}"
-            f"（{_html.escape(m.get('detail') or '')}）" for m in missed)
-            or "无")
-        ot_names = "、".join(
-            f"{_html.escape(o.get('name') or '未知')} {o.get('hours')}h"
-            for o in s.get("ot") or []) or "无"
+        closing = _closing_get(code, day) or {}
+        lark_cash = closing.get("lark_cash")
+        cash_tips = closing.get("cash_tips")
+        toast_cash = s.get("expected_cash_est") or 0
+        if lark_cash is None:
+            diff_html = '<span class="muted">未填</span>'
+            lark_html = '<span class="muted">未填</span>'
+        else:
+            diff = lark_cash - toast_cash
+            cls = "bad" if abs(diff) >= 50 else ("warn" if diff else "")
+            sign = "+" if diff > 0 else ("−" if diff < 0 else "")
+            diff_html = (f'<span class="{cls}">{sign}'
+                         f'{_money(abs(diff))}</span>')
+            lark_html = _money(lark_cash)
+        tips_html = (_money(cash_tips) if cash_tips is not None
+                     else '<span class="muted">未填</span>')
+        labor = s.get("labor_cost")
+        labor_html = _money(labor) if labor is not None else "待更新"
+        # 仍在打卡: still clocked in + missed punches merged (Dashboard 口径)
+        still = []
+        for o in s.get("still_clocked_in") or []:
+            name = _html.escape(o.get("name") or "未知")
+            hrs = o.get("hours_so_far") or 0
+            warn = ' <span class="warn">⚠超6小时</span>' if hrs > 6 else ""
+            still.append(f"{name}（已上班 {hrs} 小时{warn}）")
+        still_names = {o.get("name") for o in s.get("still_clocked_in") or []}
+        for m in s.get("missed_punches") or []:
+            if m.get("detail") == "忘打下班卡" and m.get("name") in still_names:
+                continue
+            still.append(f"{_html.escape(m.get('name') or '未知')}"
+                         f"（{_html.escape(m.get('detail') or '')}）")
+        still_txt = "、".join(still) or "无"
         cw, pw = cur_week.get(code), prev_week.get(code)
         week_row = ""
         if cw:
             week_row = (
-                f'<div class="row"><span>本周至今</span><span>'
-                f'{_money(cw[0])} · {cw[1]:,.0f} 单 '
-                f'{_delta(cw[0], pw[0] if pw else None)} '
-                f'{_delta(cw[1], pw[1] if pw else None, money=False)}'
+                f'<div class="row"><span>本周至今较上周同期</span><span>'
+                f'销售额 {_delta(cw["net_sales"], pw["net_sales"] if pw else None)}'
+                f' · 订单 {_delta(cw["orders"], pw["orders"] if pw else None, money=False)}'
                 f'</span></div>')
         parts.append(
             f'<div class="card"><h2>{label}</h2>'
-            f'<div class="big">{_money(s.get("net_sales"))}</div>'
-            f'<div class="row"><span>订单</span><span>{s.get("orders", 0)}</span></div>'
-            f'<div class="row"><span>Cash</span>'
-            f'<span>{_money(s.get("expected_cash_est"))}</span></div>'
-            f'<div class="row"><span>打卡人数</span>'
-            f'<span>{s.get("clocked_in_people", 0)}</span></div>'
-            f'<div class="row"><span>OT</span><span>{s.get("ot_people", 0)} 人'
-            f' / {s.get("ot_hours", 0)} 小时</span></div>'
-            f'<div class="row"><span>OT 名单</span><span>{ot_names}</span></div>'
-            f'<div class="row"><span>忘记打卡</span><span>{missed_txt}</span></div>'
-            f'{week_row}</div>')
+            + grid([("净销售额", _money(s.get("net_sales")), ""),
+                    ("订单数", f'{s.get("orders", 0)}', ""),
+                    ("打卡人数", f'{s.get("clocked_in_people", 0)}', "")])
+            + grid([("OT", f'{s.get("ot_people", 0)} 人',
+                     f'{s.get("ot_hours", 0)} 小时'),
+                    ("Cash Tips", tips_html, ""),
+                    ("当日人工", labor_html,
+                     f'总工时 {s.get("total_hours", 0)} 小时')])
+            + f'<div class="compare"><div class="muted">Lark closing 对比'
+              f'　差额 = Lark − Toast</div>'
+            + grid([("Lark Cash", lark_html, ""),
+                    ("Toast Cash", _money(toast_cash), ""),
+                    ("差额", diff_html, "")])
+            + "</div>"
+            + f'<div class="row"><span>仍在打卡</span>'
+              f'<span>{still_txt}</span></div>'
+            + week_row + "</div>")
 
-    cur_all = (sum(v[0] for v in cur_week.values() if v),
-               sum(v[1] for v in cur_week.values() if v))
-    prev_all = ((sum(v[0] for v in prev_week.values() if v),
-                 sum(v[1] for v in prev_week.values() if v))
-                if all(prev_week.values()) else None)
+    # 周汇总 Excel 表格 (铺满, 每店一行 + 三店合计)
+    def week_row_html(code, label, agg, prev, total=False):
+        if not agg:
+            return (f'<tr><td>{label}</td>'
+                    f'<td colspan="7" class="muted">数据暂不可用</td></tr>')
+        tips_sub = (f'<div class="sub">已填 {agg["tips_days"]}/'
+                    f'{len(week_days)} 天</div>')
+        cmp_html = (
+            f'销售额 {_delta(agg["net_sales"], prev["net_sales"] if prev else None)}'
+            f'<br>订单 {_delta(agg["orders"], prev["orders"] if prev else None, money=False)}')
+        cls = ' class="total"' if total else ""
+        return (f'<tr{cls}><td>{label}</td>'
+                f'<td>{_money(agg["net_sales"])}</td>'
+                f'<td>{agg["orders"]:,.0f}</td>'
+                f'<td>{_money(agg["cash"])}</td>'
+                f'<td>{_money(agg["cash_tips"])}{tips_sub}</td>'
+                f'<td>{_money(agg["labor_cost"])}</td>'
+                f'<td>{agg["total_hours"]:,.1f}h</td>'
+                f'<td>{cmp_html}</td></tr>')
+
+    rows = "".join(week_row_html(code, label, cur_week.get(code),
+                                 prev_week.get(code))
+                   for code, label in _STORE_LABELS.items())
+    if all(cur_week.values()):
+        tot = {k: sum(v[k] for v in cur_week.values())
+               for k in cur_week["MP"]}
+        prev_tot = ({k: sum(v[k] for v in prev_week.values())
+                     for k in prev_week["MP"]}
+                    if all(prev_week.values()) else None)
+        rows += week_row_html("ALL", "三店合计", tot, prev_tot, total=True)
     parts.append(
-        f'<div class="card"><h2>三店合计</h2>'
-        f'<div class="big">{_money(totals["net_sales"])}</div>'
-        f'<div class="row"><span>订单</span><span>{totals["orders"]}</span></div>'
-        f'<div class="row"><span>Cash</span><span>{_money(totals["cash"])}</span></div>'
-        f'<div class="row"><span>本周至今 vs 上周同期</span><span>'
-        f'{_money(cur_all[0])} · {cur_all[1]:,.0f} 单 '
-        f'{_delta(cur_all[0], prev_all[0] if prev_all else None)} '
-        f'{_delta(cur_all[1], prev_all[1] if prev_all else None, money=False)}'
-        f'</span></div></div>')
+        f'<div class="card"><h2>周汇总（{monday.isoformat()} 起，'
+        f'已计 {len(week_days)} 天）</h2><div class="tblwrap">'
+        f'<table class="week"><thead><tr><th>门店</th><th>净销售额</th>'
+        f'<th>订单</th><th>Cash</th><th>Cash Tips</th><th>人工</th>'
+        f'<th>工时</th><th>同期对比</th></tr></thead>'
+        f'<tbody>{rows}</tbody></table></div></div>')
 
     # MP 本周面点 (Mon to selected day)
     md = {name: {"portions": 0.0, "pieces": 0.0, "amount": 0.0}
           for name, _e, _k, _p in _MIANDIAN}
     for d in week_days:
-        s = _store_day("MP", d, full=(d == day))
+        s = _store_day("MP", d, full=True)
         if "status" in s:
             continue
         for name, vals in _miandian_totals(s.get("items_by_name")).items():
