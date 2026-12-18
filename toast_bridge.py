@@ -166,9 +166,7 @@ def aggregate_orders(orders):
             # Calibrated 2026-12-16 all stores vs Toast Web: check totals
             # include tips; cash payment amount includes cash tips (whose
             # tipAmount field is 0), hence the hidden-cash-tip term below.
-            "net_sales": round(gross - tax - payment_tips
-                               - (payments_total + payment_tips - gross)
-                               - deferred, 2),
+            "net_sales": round(gross - tax - payment_tips - deferred, 2),
             "hidden_cash_tips": round(
                 payments_total + payment_tips - gross, 2),
             "payment_tips": round(payment_tips, 2),
