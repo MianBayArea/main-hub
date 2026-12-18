@@ -137,6 +137,10 @@ def aggregate_orders(orders):
                     it = items_by_name.setdefault(
                         iname, {"items": 0.0, "amount": 0.0})
                     it["items"] += float(sel.get("quantity") or 0)
+                    it.setdefault("raw", []).append(
+                        {k: sel.get(k) for k in
+                         ("price", "quantity", "tax", "deferred",
+                          "unitOfMeasure")})
                     it["amount"] += amt - sum(
                         float(d.get("discountAmount") or 0)
                         for d in sel.get("appliedDiscounts") or [])
