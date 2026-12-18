@@ -45,7 +45,10 @@ _token_cache = {}  # client_id -> (access_token, expires_at)
 
 
 def _credentials(code):
-    """Per-store credential: MP/CU prefer the _2 (Mian_Data) pair."""
+    """Per-store credential: TOAST_CLIENT_ID_<CODE> wins, then _2 pair."""
+    cid = os.environ.get(f"TOAST_CLIENT_ID_{code}")
+    if cid:
+        return cid, os.environ[f"TOAST_CLIENT_SECRET_{code}"]
     if code in ("MP", "CU") and os.environ.get("TOAST_CLIENT_ID_2"):
         return (os.environ["TOAST_CLIENT_ID_2"],
                 os.environ["TOAST_CLIENT_SECRET_2"])
