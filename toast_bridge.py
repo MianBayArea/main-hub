@@ -163,8 +163,14 @@ def aggregate_orders(orders):
     payments_total = sum(payments_by_type.values())
     return {"orders": count,
             "payments_total": round(payments_total, 2),
-            # Calibrated 2026-12-16 BV vs Toast Web Sales Summary.
-            "net_sales": round(payments_total - tax - deferred, 2),
+            # Calibrated 2026-12-16 all stores vs Toast Web: check totals
+            # include tips; cash payment amount includes cash tips (whose
+            # tipAmount field is 0), hence the hidden-cash-tip term below.
+            "net_sales": round(gross - tax - payment_tips
+                               - (payments_total + payment_tips - gross)
+                               - deferred, 2),
+            "hidden_cash_tips": round(
+                payments_total + payment_tips - gross, 2),
             "payment_tips": round(payment_tips, 2),
             "cash_tips": round(cash_tips, 2),
             "net_sales_est": round(net, 2),
@@ -259,7 +265,7 @@ def store_summary(code, guid, business_date):
     summary = aggregate_orders(orders)
     summary.update(aggregate_cash(cash))
     summary["expected_cash_est"] = round(
-        summary["cash_payments"] - summary.get("cash_tips", 0)
+        summary["cash_payments"] - summary.get("hidden_cash_tips", 0)
         + summary["entries_excl_collected"], 2)
     summary.update(aggregate_labor(labor))
     return summary
