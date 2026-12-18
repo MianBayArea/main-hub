@@ -205,7 +205,15 @@ def aggregate_labor(entries, now=None):
 
 
 def store_summary(code, guid, business_date):
-    orders = _get("/orders/v2/ordersBulk", code, guid, {"businessDate": business_date})
+    orders, page = [], 1
+    while True:
+        batch = _get("/orders/v2/ordersBulk", code, guid,
+                     {"businessDate": business_date, "pageSize": 100,
+                      "page": page})
+        orders.extend(batch or [])
+        if not batch or len(batch) < 100:
+            break
+        page += 1
     cash = _get("/cashmgmt/v1/entries", code, guid, {"businessDate": business_date})
     labor = _get("/labor/v1/timeEntries", code, guid, {"businessDate": business_date})
     summary = aggregate_orders(orders)
