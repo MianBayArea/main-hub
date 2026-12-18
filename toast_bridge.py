@@ -619,7 +619,7 @@ border-bottom:1px solid #e0e2e8}tr.total td{border-top:1px solid #e0e2e8;font-we
 input{width:100%;font-size:24px;letter-spacing:.4em;text-align:center;padding:14px;
 border-radius:12px;border:1px solid #e0e2e8;background:#fff;color:#16181d}
 button{width:100%;margin-top:12px;padding:14px;font-size:16px;border:0;border-radius:12px;
-background:#35746e;color:#fff;font-weight:700;cursor:pointer}
+background:#ca3a31;color:#fff;font-weight:700;cursor:pointer}
 .err{color:#ca3a31;text-align:center}.pinbox{max-width:340px;margin:18vh auto 0}
 
 .grid3{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin:8px 0}
@@ -630,6 +630,11 @@ background:#35746e;color:#fff;font-weight:700;cursor:pointer}
 .compare .lab{color:#606672;font-size:13px}
 .compare .val{font-size:17px;font-weight:700}
 .warn{color:#b45309}.bad{color:#ca3a31}
+.badge{display:inline-block;color:#fff;font-size:12px;font-weight:700;
+padding:2px 9px;border-radius:999px;vertical-align:2px;margin-right:8px}
+.b-MP{background:#35746e}.b-CU{background:#a85923}.b-BV{background:#7859bc}
+.card h2 .store{color:#16181d}
+.nav a.refresh{background:#ca3a31;border-color:#ca3a31;color:#fff;font-weight:700}
 .tblwrap{overflow-x:auto}
 table.week{width:100%;min-width:640px;border-collapse:collapse}
 table.week th,table.week td{padding:7px 8px;text-align:right;white-space:nowrap}
@@ -737,8 +742,10 @@ def share_page():
     next_link = (day + _timedelta(days=1)).isoformat()
     nav = f'<div class="nav"><a href="/share?date={prev_link}">← 前一天</a>'
     nav += (f'<a href="/share">今天</a>'
-            f'<a href="/share?date={next_link}">后一天 →</a></div>'
-            if day < today else '<span></span></div>')
+            f'<a href="/share?date={next_link}">后一天 →</a>'
+            if day < today else '<span></span>')
+    nav += (f'<a class="refresh" href="/share?date={day.isoformat()}">'
+            f'刷新</a></div>')
     parts.append(nav)
 
     def grid(cells):
@@ -749,10 +756,14 @@ def share_page():
         return (f'<div class="grid3">{labs}{vals}'
                 + (subs if any(c[2] for c in cells) else "") + "</div>")
 
+    def store_title(code, label):
+        return (f'<span class="badge b-{code}">{code}</span>'
+                f'<span class="store">{label}</span>')
+
     for code, label in _STORE_LABELS.items():
         s = _store_day(code, day, full=True)
         if "status" in s:
-            parts.append(f'<div class="card"><h2>{label}</h2>'
+            parts.append(f'<div class="card"><h2>{store_title(code, label)}</h2>'
                          f'<div class="muted">数据暂不可用</div></div>')
             continue
         closing = _closing_get(code, day) or {}
@@ -796,7 +807,7 @@ def share_page():
                 f' · 订单 {_delta(cw["orders"], pw["orders"] if pw else None, money=False)}'
                 f'</span></div>')
         parts.append(
-            f'<div class="card"><h2>{label}</h2>'
+            f'<div class="card"><h2>{store_title(code, label)}</h2>'
             + grid([("净销售额", _money(s.get("net_sales")), ""),
                     ("订单数", f'{s.get("orders", 0)}', ""),
                     ("打卡人数", f'{s.get("clocked_in_people", 0)}', "")])
@@ -827,7 +838,8 @@ def share_page():
             f'销售额 {_delta(agg["net_sales"], prev["net_sales"] if prev else None)}'
             f'<br>订单 {_delta(agg["orders"], prev["orders"] if prev else None, money=False)}')
         cls = ' class="total"' if total else ""
-        return (f'<tr{cls}><td>{label}</td>'
+        first = label if total else store_title(code, label)
+        return (f'<tr{cls}><td>{first}</td>'
                 f'<td>{_money(agg["net_sales"])}</td>'
                 f'<td>{agg["orders"]:,.0f}</td>'
                 f'<td>{_money(agg["cash"])}</td>'
