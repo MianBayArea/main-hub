@@ -13,10 +13,11 @@ Endpoint:
     GET /api/toast/today?date=YYYY-MM-DD   (date optional, default today PT)
     Header: Authorization: Bearer <DASHBOARD_TOKEN>
 
-Returns per-store aggregates. Cash and net-sales components are returned
-separately on purpose: the first BV run must be calibrated against Toast
-Web Sales Summary (net sales / Total cash) for the same business date
-before the Dashboard trusts a single derived number.
+Returns per-store aggregates. Calibrated against Toast Web Sales Summary
+for BV on 2026-12-16: net_sales = payments_total - tax - deferred_amount
+($5,474.75 - $477.15 - $100.00 = $4,897.60, exact match); orders, cash,
+clock-in and OT also matched. The *_est components stay in the payload so
+future days can be re-checked against Toast Web.
 """
 import hmac
 import json
@@ -115,7 +116,12 @@ def aggregate_orders(orders):
                     cash_payments += amt
                 if pay.get("refundStatus"):
                     refunds += amt
-    return {"orders": count, "net_sales_est": round(net, 2),
+    payments_total = sum(payments_by_type.values())
+    return {"orders": count,
+            "payments_total": round(payments_total, 2),
+            # Calibrated 2026-12-16 BV vs Toast Web Sales Summary.
+            "net_sales": round(payments_total - tax - deferred, 2),
+            "net_sales_est": round(net, 2),
             "net_sales_est_v2": round(net - check_discounts, 2),
             "gross_checks": round(gross, 2), "tax": round(tax, 2),
             "tips": round(tips, 2), "cash_payments": round(cash_payments, 2),
