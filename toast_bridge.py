@@ -365,9 +365,9 @@ _MIANDIAN = [
      [("napa",)], 6),
     ("素饺", ["Five-Ingredient Vegetable 12pcs"],
      [("five", "vegetable"), ("vegetable", "dumpling")], 12),
-    ("和牛洋葱", ["Frozen Wagyu Onion 30pcs"], [("wagyu",)], 30),
+    ("和牛洋葱", ["Frozen Wagyu Onion 30pcs"], [("wagyu", "froz")], 30),
     ("鸡肉玉米", ["Froze Chicken Corn 30pcs", "Frozen Chicken Corn 30pcs"],
-     [("chicken", "corn")], 30),
+     [("chicken", "corn", "froz")], 30),
     ("虾饺", ["HK Har Gow 4pcs"], [("har gow",), ("hargow",)], 4),
     ("烧麦", ["HK Siu Mai 4pcs"],
      [("siu mai",), ("shu mai",), ("shao mai",), ("shumai",)], 4),
@@ -552,6 +552,13 @@ def share_page():
     if not _share_authed():
         return _pin_page()
 
+    if request.args.get("items"):  # temporary debug, PIN-protected
+        d = request.args.get("date") or datetime.now(PT).strftime("%Y-%m-%d")
+        s = _store_day("MP", _date.fromisoformat(d), full=True)
+        rows = "".join(f"<div class='row'><span>{_html.escape(k)}</span>"
+                       f"<span>{v['items']:,.0f} · {_money(v['amount'])}</span></div>"
+                       for k, v in (s.get("items_by_name") or {}).items())
+        return _share_page(f"<h1>MP items {d}</h1><div class='card'>{rows}</div>")
     today = datetime.now(PT).date()
     try:
         day = _date.fromisoformat(request.args.get("date") or "")
