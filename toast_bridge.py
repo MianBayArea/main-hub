@@ -100,6 +100,7 @@ def aggregate_orders(orders):
     selections_gross = selections_voided = deferred = 0.0
     refunds = amount_due = payment_tips = cash_tips = 0.0
     payments_by_type = defaultdict(float)
+    items_by_name = {}
     # Calibration diagnostics (2026-12-17): MP/CU net_sales and cash both
     # ran over Toast Web by the same amount (MP +$21.43, CU +$10.80 on
     # 2026-12-16; BV exact, cash $0), so the gap sits inside cash payments.
@@ -131,6 +132,14 @@ def aggregate_orders(orders):
                     selections_voided += amt
                     continue
                 selections_gross += amt
+                iname = sel.get("displayName") or ""
+                if iname:
+                    it = items_by_name.setdefault(
+                        iname, {"items": 0.0, "amount": 0.0})
+                    it["items"] += float(sel.get("quantity") or 0)
+                    it["amount"] += amt - sum(
+                        float(d.get("discountAmount") or 0)
+                        for d in sel.get("appliedDiscounts") or [])
                 if sel.get("deferred"):
                     deferred += amt
                 for disc in sel.get("appliedDiscounts") or []:
@@ -184,6 +193,9 @@ def aggregate_orders(orders):
             "amount_due": round(amount_due, 2),
             "payments_by_type": {k: round(v, 2)
                                   for k, v in payments_by_type.items()},
+            "items_by_name": {k: {"items": v["items"],
+                                  "amount": round(v["amount"], 2)}
+                              for k, v in sorted(items_by_name.items())},
             "refund_amount": round(refund_amount, 2),
             "tip_refund_amount": round(tip_refund_amount, 2),
             "cash_refund_amount": round(cash_refund_amount, 2),
