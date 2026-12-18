@@ -817,11 +817,12 @@ def share_page():
 
     # 周汇总 Excel 表格 (铺满, 每店一行 + 三店合计)
     def week_row_html(code, label, agg, prev, total=False):
+        denom = len(week_days) * (len(_STORE_LABELS) if total else 1)
         if not agg:
             return (f'<tr><td>{label}</td>'
                     f'<td colspan="7" class="muted">数据暂不可用</td></tr>')
         tips_sub = (f'<div class="sub">已填 {agg["tips_days"]}/'
-                    f'{len(week_days)} 天</div>')
+                    f'{denom} 天</div>')
         cmp_html = (
             f'销售额 {_delta(agg["net_sales"], prev["net_sales"] if prev else None)}'
             f'<br>订单 {_delta(agg["orders"], prev["orders"] if prev else None, money=False)}')
