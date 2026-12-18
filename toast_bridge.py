@@ -127,7 +127,7 @@ def aggregate_orders(orders):
             for disc in check.get("appliedDiscounts") or []:
                 check_discounts += float(disc.get("discountAmount") or 0)
             for sel in check.get("selections") or []:
-                amt = float(sel.get("price") or 0) * float(sel.get("quantity") or 0)
+                amt = float(sel.get("price") or 0)  # price is line total
                 if sel.get("voided"):
                     selections_voided += amt
                     continue
@@ -137,9 +137,6 @@ def aggregate_orders(orders):
                     it = items_by_name.setdefault(
                         iname, {"items": 0.0, "amount": 0.0})
                     it["items"] += float(sel.get("quantity") or 0)
-                    it.setdefault("raw", []).append(
-                        {k: sel.get(k) for k in
-                         ("price", "quantity", "tax", "deferred")})
                     it["amount"] += amt - sum(
                         float(d.get("discountAmount") or 0)
                         for d in sel.get("appliedDiscounts") or [])
@@ -197,8 +194,7 @@ def aggregate_orders(orders):
             "payments_by_type": {k: round(v, 2)
                                   for k, v in payments_by_type.items()},
             "items_by_name": {k: {"items": v["items"],
-                                  "amount": round(v["amount"], 2),
-                                  "raw": v.get("raw", [])}
+                                  "amount": round(v["amount"], 2)}
                               for k, v in sorted(items_by_name.items())},
             "refund_amount": round(refund_amount, 2),
             "tip_refund_amount": round(tip_refund_amount, 2),
