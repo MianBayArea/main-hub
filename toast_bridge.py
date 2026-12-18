@@ -98,7 +98,7 @@ def aggregate_orders(orders):
     net = gross = tax = tips = cash_payments = 0.0
     check_discounts = selection_discounts = 0.0
     selections_gross = selections_voided = deferred = 0.0
-    refunds = amount_due = 0.0
+    refunds = amount_due = payment_tips = cash_tips = 0.0
     payments_by_type = defaultdict(float)
     count = 0
     for order in orders or []:
@@ -133,6 +133,9 @@ def aggregate_orders(orders):
                     continue
                 amt = float(pay.get("amount") or 0)
                 payments_by_type[pay.get("type") or "UNKNOWN"] += amt
+                payment_tips += float(pay.get("tipAmount") or 0)
+                if pay.get("type") == "CASH":
+                    cash_tips += float(pay.get("tipAmount") or 0)
                 if pay.get("type") == "CASH":
                     cash_payments += amt
                 if pay.get("refundStatus"):
@@ -141,7 +144,9 @@ def aggregate_orders(orders):
     return {"orders": count,
             "payments_total": round(payments_total, 2),
             # Calibrated 2026-12-16 BV vs Toast Web Sales Summary.
-            "net_sales": round(payments_total - tax - deferred, 2),
+            "net_sales": round(payments_total - tax - deferred - payment_tips, 2),
+            "payment_tips": round(payment_tips, 2),
+            "cash_tips": round(cash_tips, 2),
             "net_sales_est": round(net, 2),
             "net_sales_est_v2": round(net - check_discounts, 2),
             "gross_checks": round(gross, 2), "tax": round(tax, 2),
@@ -219,7 +224,8 @@ def store_summary(code, guid, business_date):
     summary = aggregate_orders(orders)
     summary.update(aggregate_cash(cash))
     summary["expected_cash_est"] = round(
-        summary["cash_payments"] + summary["entries_excl_collected"], 2)
+        summary["cash_payments"] - summary.get("cash_tips", 0)
+        + summary["entries_excl_collected"], 2)
     summary.update(aggregate_labor(labor))
     return summary
 
