@@ -376,7 +376,7 @@ _MIANDIAN = [
 ]
 # Outside the MP_面点销量 report filter: never counted.
 _MIANDIAN_EXCLUDE = ("shanghai", "glutinous", "sticky rice", "糯米",
-                     "crab roe", "xiao long bao", "xlb", "cucumber",
+                     "crab roe soup", "xiao long bao", "xlb", "cucumber",
                      "wonton", "peeled chili", "shepherd")
 
 
@@ -552,13 +552,6 @@ def share_page():
     if not _share_authed():
         return _pin_page()
 
-    if request.args.get("items"):  # temporary debug, PIN-protected
-        d = request.args.get("date") or datetime.now(PT).strftime("%Y-%m-%d")
-        s = _store_day("MP", _date.fromisoformat(d), full=True)
-        rows = "".join(f"<div class='row'><span>{_html.escape(k)}</span>"
-                       f"<span>{v['items']:,.0f} · {_money(v['amount'])}</span></div>"
-                       for k, v in (s.get("items_by_name") or {}).items())
-        return _share_page(f"<h1>MP items {d}</h1><div class='card'>{rows}</div>")
     today = datetime.now(PT).date()
     try:
         day = _date.fromisoformat(request.args.get("date") or "")
