@@ -326,3 +326,349 @@ def toast_today():
         except Exception as exc:  # keep other stores usable
             stores[code] = {"status": "error", "detail": type(exc).__name__}
     return jsonify({"business_date": business_date, "stores": stores})
+
+
+# ---------------------------------------------------------------------------
+# Read-only share page: GET /share (PIN protected, auto-updating)
+#
+# PIN: env DASHBOARD_SHARE_PIN overrides the default below. After a correct
+# PIN an httpOnly cookie (HMAC-signed with DASHBOARD_TOKEN, 30 days) keeps
+# the visitor in. Changing the PIN invalidates existing cookies.
+# Data comes from the bridge's own store_summary()/orders aggregation --
+# no HTTP self-call, no credentials or token ever reach the browser.
+# ---------------------------------------------------------------------------
+import hashlib
+import html as _html
+import re as _re
+import time as _time
+from datetime import date as _date, timedelta as _timedelta
+
+from flask import make_response, redirect
+
+_SHARE_DEFAULT_PIN = "550094"
+_SHARE_COOKIE = "mian_share"
+_share_cache = {}   # (code, business_date, full) -> (fetched_at, summary)
+_share_fails = {}   # ip -> [fail timestamps]
+_SHARE_CACHE_TTL = 300
+
+_STORE_LABELS = {"BV": "Bloom & Vine", "MP": "MP Milpitas",
+                 "CU": "CU Cupertino"}
+
+# MP 面点 mapping (validated against Toast report MP_面点销量 2026-12-17).
+# (product, exact displayNames, keyword fallback, pieces per portion)
+_MIANDIAN = [
+    ("虾三鲜", ["Shrimp Chive Pork 12pcs", "Frozen Pork Shrimp Chive 30pcs"],
+     ("shrimp chive", "pork shrimp chive"), 12),
+    ("猪肉白菜", ["Steamed Napa Pork 6pcs", "Frozen Napa Cabbage Pork 30pcs"],
+     ("napa pork", "napa cabbage pork"), 6),
+    ("素饺", ["Five-Ingredient Vegetable 12pcs"],
+     ("five-ingredient vegetable", "five ingredient vegetable"), 12),
+    ("和牛洋葱", ["Frozen Wagyu Onion 30pcs"], ("wagyu",), 30),
+    ("鸡肉玉米", ["Froze Chicken Corn 30pcs", "Frozen Chicken Corn 30pcs"],
+     ("chicken corn",), 30),
+    ("虾饺", ["HK Har Gow 4pcs"], ("har gow",), 4),
+    ("烧麦", ["HK Siu Mai 4pcs"], ("siu mai",), 4),
+    ("叉烧包", ["Steamed BBQ Pork Bao 3pcs"], ("bbq pork bao",), 3),
+]
+# Outside the MP_面点销量 report filter: never counted.
+_MIANDIAN_EXCLUDE = ("shanghai", "glutinous", "sticky rice", "糯米",
+                     "crab roe", "xiao long bao", "xlb", "cucumber",
+                     "wonton", "peeled chili", "shepherd")
+
+
+def _share_pin():
+    return os.environ.get("DASHBOARD_SHARE_PIN") or _SHARE_DEFAULT_PIN
+
+
+def _share_cookie_value(expiry):
+    pin_hash = hashlib.sha256(_share_pin().encode()).hexdigest()
+    sig = hmac.new(os.environ.get("DASHBOARD_TOKEN", "").encode(),
+                   f"share:{expiry}:{pin_hash}".encode(),
+                   hashlib.sha256).hexdigest()
+    return f"{expiry}.{sig}"
+
+
+def _share_authed():
+    raw = request.cookies.get(_SHARE_COOKIE, "")
+    if "." not in raw or not os.environ.get("DASHBOARD_TOKEN"):
+        return False
+    expiry, _, _sig = raw.partition(".")
+    if not expiry.isdigit() or int(expiry) < _time.time():
+        return False
+    return hmac.compare_digest(raw, _share_cookie_value(int(expiry)))
+
+
+def _share_locked(ip):
+    now = _time.time()
+    fails = [t for t in _share_fails.get(ip, []) if now - t < 300]
+    _share_fails[ip] = fails
+    return len(fails) >= 5
+
+
+def _orders_only(code, guid, business_date):
+    orders, page = [], 1
+    while True:
+        batch = _get("/orders/v2/ordersBulk", code, guid,
+                     {"businessDate": business_date, "pageSize": 100,
+                      "page": page})
+        orders.extend(batch or [])
+        if not batch or len(batch) < 100:
+            break
+        page += 1
+    return aggregate_orders(orders)
+
+
+def _store_day(code, day, full=False):
+    """Cached per store/day. full=True adds cash + labor (selected day)."""
+    guid = os.environ.get(f"TOAST_GUID_{code}")
+    if not guid:
+        return {"status": "not_configured"}
+    key = (code, day.strftime("%Y%m%d"), full)
+    hit = _share_cache.get(key)
+    if hit and _time.time() - hit[0] < _SHARE_CACHE_TTL:
+        return hit[1]
+    try:
+        summary = (store_summary(code, guid, key[1]) if full
+                   else _orders_only(code, guid, key[1]))
+    except urllib.error.HTTPError as exc:
+        summary = {"status": "error", "http": exc.code}
+    except Exception as exc:
+        summary = {"status": "error", "detail": type(exc).__name__}
+    if "status" not in summary:
+        _share_cache[key] = (_time.time(), summary)
+    return summary
+
+
+def _miandian_totals(items_by_name):
+    totals = {name: {"portions": 0.0, "pieces": 0.0, "amount": 0.0}
+              for name, _exact, _kw, _pcs in _MIANDIAN}
+    exact_map = {}
+    for name, exact, _kw, pcs in _MIANDIAN:
+        for display in exact:
+            exact_map[display.lower()] = (name, pcs)
+    for display, data in (items_by_name or {}).items():
+        low = display.lower()
+        if any(x in low for x in _MIANDIAN_EXCLUDE):
+            continue
+        hit = exact_map.get(low)
+        if not hit:
+            for name, _exact, keywords, pcs in _MIANDIAN:
+                if any(k in low for k in keywords):
+                    hit = (name, pcs)
+                    break
+        if not hit:
+            continue
+        name, default_pcs = hit
+        m = _re.search(r"(\d+)\s*pcs", low)
+        pcs = int(m.group(1)) if m else default_pcs
+        qty = float(data.get("items") or 0)
+        totals[name]["portions"] += qty
+        totals[name]["pieces"] += qty * pcs
+        totals[name]["amount"] += float(data.get("amount") or 0)
+    return totals
+
+
+def _money(v):
+    return f"${float(v or 0):,.2f}"
+
+
+def _delta(cur, prev, money=True):
+    if prev is None:
+        return '<span class="muted">上周无数据</span>'
+    diff = cur - prev
+    pct = (diff / prev * 100) if prev else 0.0
+    cls = "up" if diff >= 0 else "down"
+    arrow = "▲" if diff >= 0 else "▼"
+    val = _money(abs(diff)) if money else f"{abs(diff):,.0f}"
+    sign = "+" if diff >= 0 else "−"
+    return (f'<span class="{cls}">{arrow} {sign}{val} '
+            f'({sign}{abs(pct):.1f}%)</span>')
+
+
+_SHARE_CSS = """
+*{box-sizing:border-box}body{margin:0;background:#0b1f1e;color:#e6f2f0;
+font:15px/1.5 system-ui,-apple-system,sans-serif}
+.wrap{max-width:720px;margin:0 auto;padding:20px 16px 40px}
+h1{font-size:22px;margin:0 0 2px}h2{font-size:16px;margin:0 0 10px;color:#7fd1c0}
+.muted{color:#8fb3ad;font-size:13px}.card{background:#12302d;border:1px solid #1d4742;
+border-radius:16px;padding:16px;margin:12px 0}
+.big{font-size:28px;font-weight:700}.row{display:flex;justify-content:space-between;
+gap:12px;padding:5px 0}.row span:first-child{color:#8fb3ad}
+.up{color:#4ade80}.down{color:#f87171}
+.nav{display:flex;justify-content:space-between;align-items:center;margin:12px 0}
+.nav a{color:#7fd1c0;text-decoration:none;background:#12302d;border:1px solid #1d4742;
+padding:8px 14px;border-radius:999px}
+table{width:100%;border-collapse:collapse}td,th{padding:6px 4px;text-align:right}
+td:first-child,th:first-child{text-align:left}th{color:#8fb3ad;font-weight:500;
+border-bottom:1px solid #1d4742}tr.total td{border-top:1px solid #1d4742;font-weight:700}
+input{width:100%;font-size:24px;letter-spacing:.4em;text-align:center;padding:14px;
+border-radius:12px;border:1px solid #1d4742;background:#0b1f1e;color:#e6f2f0}
+button{width:100%;margin-top:12px;padding:14px;font-size:16px;border:0;border-radius:12px;
+background:#14b8a6;color:#04211d;font-weight:700;cursor:pointer}
+.err{color:#f87171;text-align:center}.pinbox{max-width:340px;margin:18vh auto 0}
+"""
+
+
+def _share_page(body, title="Mian 三店总览"):
+    return ("<!doctype html><html lang=\"zh\"><head><meta charset=\"utf-8\">"
+            "<meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">"
+            f"<title>{title}</title><style>{_SHARE_CSS}</style></head>"
+            f"<body><div class=\"wrap\">{body}</div></body></html>")
+
+
+def _pin_page(error=""):
+    err = f'<p class="err">{_html.escape(error)}</p>' if error else ""
+    return _share_page(
+        '<div class="pinbox"><h1 style="text-align:center">Mian 三店总览</h1>'
+        '<p class="muted" style="text-align:center">请输入 PIN 查看</p>'
+        f'{err}<form method="post" action="/share">'
+        '<input name="pin" type="password" inputmode="numeric" '
+        'autocomplete="off" autofocus placeholder="PIN">'
+        '<button type="submit">查看</button></form></div>')
+
+
+@toast_bp.route("/share", methods=["GET", "POST"])
+def share_page():
+    if request.method == "POST":
+        ip = request.headers.get("X-Forwarded-For", request.remote_addr or "")
+        ip = ip.split(",")[0].strip()
+        if _share_locked(ip):
+            return _pin_page("尝试次数过多，请 5 分钟后再试"), 429
+        if hmac.compare_digest(request.form.get("pin", ""), _share_pin()):
+            _share_fails.pop(ip, None)
+            resp = make_response(redirect("/share"))
+            resp.set_cookie(_SHARE_COOKIE,
+                            _share_cookie_value(int(_time.time()) + 30 * 86400),
+                            max_age=30 * 86400, httponly=True,
+                            samesite="Lax",
+                            secure=bool(os.environ.get("RAILWAY_ENVIRONMENT_ID")))
+            return resp
+        _share_fails.setdefault(ip, []).append(_time.time())
+        return _pin_page("PIN 不对"), 401
+    if not _share_authed():
+        return _pin_page()
+
+    today = datetime.now(PT).date()
+    try:
+        day = _date.fromisoformat(request.args.get("date") or "")
+    except ValueError:
+        day = today
+    if day > today:
+        day = today
+    monday = day - _timedelta(days=day.weekday())
+    week_days = [monday + _timedelta(days=i)
+                 for i in range((day - monday).days + 1)]
+    prev_days = [d - _timedelta(days=7) for d in week_days]
+
+    def week_totals(days):
+        per_store = {}
+        for code in _STORE_LABELS:
+            sales = orders = 0.0
+            ok = True
+            for d in days:
+                s = _store_day(code, d)
+                if "status" in s:
+                    ok = False
+                    break
+                sales += s.get("net_sales") or 0
+                orders += s.get("orders") or 0
+            per_store[code] = (sales, orders) if ok else None
+        return per_store
+
+    cur_week = week_totals(week_days)
+    prev_week = week_totals(prev_days)
+    updated = datetime.now(PT).strftime("%m/%d %H:%M")
+
+    parts = [f"<h1>Mian 三店总览</h1>"
+             f"<div class=\"muted\">{day.isoformat()} · 更新于 {updated} PT"
+             f"（只读）</div>"]
+    prev_link = (day - _timedelta(days=1)).isoformat()
+    next_link = (day + _timedelta(days=1)).isoformat()
+    nav = f'<div class="nav"><a href="/share?date={prev_link}">← 前一天</a>'
+    nav += (f'<a href="/share">今天</a>'
+            f'<a href="/share?date={next_link}">后一天 →</a></div>'
+            if day < today else '<span></span></div>')
+    parts.append(nav)
+
+    totals = {"net_sales": 0.0, "orders": 0, "cash": 0.0}
+    for code, label in _STORE_LABELS.items():
+        s = _store_day(code, day, full=True)
+        if "status" in s:
+            parts.append(f'<div class="card"><h2>{label}</h2>'
+                         f'<div class="muted">数据暂不可用</div></div>')
+            continue
+        totals["net_sales"] += s.get("net_sales") or 0
+        totals["orders"] += s.get("orders") or 0
+        totals["cash"] += s.get("expected_cash_est") or 0
+        missed = s.get("missed_punches") or []
+        missed_txt = ("、".join(
+            f"{_html.escape(m.get('name') or '未知')}"
+            f"（{_html.escape(m.get('detail') or '')}）" for m in missed)
+            or "无")
+        ot_names = "、".join(
+            f"{_html.escape(o.get('name') or '未知')} {o.get('hours')}h"
+            for o in s.get("ot") or []) or "无"
+        cw, pw = cur_week.get(code), prev_week.get(code)
+        week_row = ""
+        if cw:
+            week_row = (
+                f'<div class="row"><span>本周至今</span><span>'
+                f'{_money(cw[0])} · {cw[1]:,.0f} 单 '
+                f'{_delta(cw[0], pw[0] if pw else None)} '
+                f'{_delta(cw[1], pw[1] if pw else None, money=False)}'
+                f'</span></div>')
+        parts.append(
+            f'<div class="card"><h2>{label}</h2>'
+            f'<div class="big">{_money(s.get("net_sales"))}</div>'
+            f'<div class="row"><span>订单</span><span>{s.get("orders", 0)}</span></div>'
+            f'<div class="row"><span>Cash</span>'
+            f'<span>{_money(s.get("expected_cash_est"))}</span></div>'
+            f'<div class="row"><span>打卡人数</span>'
+            f'<span>{s.get("clocked_in_people", 0)}</span></div>'
+            f'<div class="row"><span>OT</span><span>{s.get("ot_people", 0)} 人'
+            f' / {s.get("ot_hours", 0)} 小时</span></div>'
+            f'<div class="row"><span>OT 名单</span><span>{ot_names}</span></div>'
+            f'<div class="row"><span>忘记打卡</span><span>{missed_txt}</span></div>'
+            f'{week_row}</div>')
+
+    cur_all = (sum(v[0] for v in cur_week.values() if v),
+               sum(v[1] for v in cur_week.values() if v))
+    prev_all = ((sum(v[0] for v in prev_week.values() if v),
+                 sum(v[1] for v in prev_week.values() if v))
+                if all(prev_week.values()) else None)
+    parts.append(
+        f'<div class="card"><h2>三店合计</h2>'
+        f'<div class="big">{_money(totals["net_sales"])}</div>'
+        f'<div class="row"><span>订单</span><span>{totals["orders"]}</span></div>'
+        f'<div class="row"><span>Cash</span><span>{_money(totals["cash"])}</span></div>'
+        f'<div class="row"><span>本周至今 vs 上周同期</span><span>'
+        f'{_money(cur_all[0])} · {cur_all[1]:,.0f} 单 '
+        f'{_delta(cur_all[0], prev_all[0] if prev_all else None)} '
+        f'{_delta(cur_all[1], prev_all[1] if prev_all else None, money=False)}'
+        f'</span></div></div>')
+
+    # MP 本周面点 (Mon to selected day)
+    md = {name: {"portions": 0.0, "pieces": 0.0, "amount": 0.0}
+          for name, _e, _k, _p in _MIANDIAN}
+    for d in week_days:
+        s = _store_day("MP", d)
+        if "status" in s:
+            continue
+        for name, vals in _miandian_totals(s.get("items_by_name")).items():
+            for k in md[name]:
+                md[name][k] += vals[k]
+    rows = "".join(
+        f"<tr><td>{name}</td><td>{v['portions']:,.0f}</td>"
+        f"<td>{v['pieces']:,.0f}</td><td>{_money(v['amount'])}</td></tr>"
+        for name, v in md.items())
+    tot_p = sum(v["portions"] for v in md.values())
+    tot_pc = sum(v["pieces"] for v in md.values())
+    tot_a = sum(v["amount"] for v in md.values())
+    parts.append(
+        f'<div class="card"><h2>MP 本周面点销量'
+        f'（{monday.isoformat()} 起）</h2>'
+        f'<table><tr><th>产品</th><th>份数</th><th>颗数</th><th>金额</th></tr>'
+        f'{rows}<tr class="total"><td>合计</td><td>{tot_p:,.0f}</td>'
+        f'<td>{tot_pc:,.0f}</td><td>{_money(tot_a)}</td></tr></table></div>')
+
+    return _share_page("".join(parts))
