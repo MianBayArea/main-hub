@@ -566,7 +566,7 @@ def share_page():
             sales = orders = 0.0
             ok = True
             for d in days:
-                s = _store_day(code, d)
+                s = _store_day(code, d, full=(d == day))
                 if "status" in s:
                     ok = False
                     break
@@ -574,6 +574,15 @@ def share_page():
                 orders += s.get("orders") or 0
             per_store[code] = (sales, orders) if ok else None
         return per_store
+
+    # Prefetch everything in parallel: a Thu/Fri view needs ~8 days x 3
+    # stores and sequential Toast calls exceed the worker timeout.
+    from concurrent.futures import ThreadPoolExecutor
+    jobs = {(code, d, d == day) for code in _STORE_LABELS
+            for d in week_days + prev_days}
+    jobs |= {(code, day, True) for code in _STORE_LABELS}
+    with ThreadPoolExecutor(max_workers=12) as pool:
+        list(pool.map(lambda j: _store_day(j[0], j[1], full=j[2]), jobs))
 
     cur_week = week_totals(week_days)
     prev_week = week_totals(prev_days)
@@ -651,7 +660,7 @@ def share_page():
     md = {name: {"portions": 0.0, "pieces": 0.0, "amount": 0.0}
           for name, _e, _k, _p in _MIANDIAN}
     for d in week_days:
-        s = _store_day("MP", d)
+        s = _store_day("MP", d, full=(d == day))
         if "status" in s:
             continue
         for name, vals in _miandian_totals(s.get("items_by_name")).items():
