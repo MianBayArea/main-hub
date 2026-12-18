@@ -67,6 +67,8 @@ def interface_script():
 
 @app.before_request
 def guard():
+    if request.path.startswith("/api/toast/"):
+        return
     if request.endpoint in [
         "login",
         "invite",
@@ -2691,6 +2693,11 @@ with db() as c:
     if not any(r[1] == "phone" for r in c.execute("PRAGMA table_info(invitations)")):
         c.execute("ALTER TABLE invitations ADD COLUMN phone TEXT DEFAULT ''")
 from portal import ARCHIVE
+try:
+    from toast_bridge import toast_bp
+    app.register_blueprint(toast_bp)
+except Exception as _e:
+    print("toast_bridge not registered:", _e, flush=True)
 from wizard import install
 
 install(app, db, page, now, digest, active_stores)
