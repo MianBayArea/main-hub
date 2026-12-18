@@ -601,42 +601,42 @@ def _delta(cur, prev, money=True):
 
 
 _SHARE_CSS = """
-*{box-sizing:border-box}body{margin:0;background:#0b1f1e;color:#e6f2f0;
+*{box-sizing:border-box}body{margin:0;background:#f3f3f5;color:#16181d;
 font:15px/1.5 system-ui,-apple-system,sans-serif}
 .wrap{max-width:720px;margin:0 auto;padding:20px 16px 40px}
-h1{font-size:22px;margin:0 0 2px}h2{font-size:16px;margin:0 0 10px;color:#7fd1c0}
-.muted{color:#8fb3ad;font-size:13px}.card{background:#12302d;border:1px solid #1d4742;
-border-radius:16px;padding:16px;margin:12px 0}
+h1{font-size:22px;margin:0 0 2px}h2{font-size:16px;margin:0 0 10px;color:#35746e}
+.muted{color:#606672;font-size:13px}.card{background:#fff;border:1px solid #e0e2e8;
+border-radius:16px;padding:16px;margin:12px 0;box-shadow:0 1px 3px rgba(22,24,29,.06)}
 .big{font-size:28px;font-weight:700}.row{display:flex;justify-content:space-between;
-gap:12px;padding:5px 0}.row span:first-child{color:#8fb3ad}
-.up{color:#4ade80}.down{color:#f87171}
+gap:12px;padding:5px 0}.row span:first-child{color:#606672}
+.up{color:#3c7e44}.down{color:#ca3a31}
 .nav{display:flex;justify-content:space-between;align-items:center;margin:12px 0}
-.nav a{color:#7fd1c0;text-decoration:none;background:#12302d;border:1px solid #1d4742;
+.nav a{color:#35746e;text-decoration:none;background:#fff;border:1px solid #e0e2e8;
 padding:8px 14px;border-radius:999px}
 table{width:100%;border-collapse:collapse}td,th{padding:6px 4px;text-align:right}
-td:first-child,th:first-child{text-align:left}th{color:#8fb3ad;font-weight:500;
-border-bottom:1px solid #1d4742}tr.total td{border-top:1px solid #1d4742;font-weight:700}
+td:first-child,th:first-child{text-align:left}th{color:#606672;font-weight:500;
+border-bottom:1px solid #e0e2e8}tr.total td{border-top:1px solid #e0e2e8;font-weight:700}
 input{width:100%;font-size:24px;letter-spacing:.4em;text-align:center;padding:14px;
-border-radius:12px;border:1px solid #1d4742;background:#0b1f1e;color:#e6f2f0}
+border-radius:12px;border:1px solid #e0e2e8;background:#fff;color:#16181d}
 button{width:100%;margin-top:12px;padding:14px;font-size:16px;border:0;border-radius:12px;
-background:#14b8a6;color:#04211d;font-weight:700;cursor:pointer}
-.err{color:#f87171;text-align:center}.pinbox{max-width:340px;margin:18vh auto 0}
+background:#35746e;color:#fff;font-weight:700;cursor:pointer}
+.err{color:#ca3a31;text-align:center}.pinbox{max-width:340px;margin:18vh auto 0}
 
 .grid3{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin:8px 0}
-.grid3 .lab{color:#8fb3ad;font-size:13px}
+.grid3 .lab{color:#606672;font-size:13px}
 .grid3 .val{font-size:19px;font-weight:700}
-.grid3 .sub{color:#8fb3ad;font-size:12px}
-.compare{background:#0e2724;border-radius:12px;padding:10px 12px;margin:10px 0}
-.compare .lab{color:#8fb3ad;font-size:13px}
+.grid3 .sub{color:#606672;font-size:12px}
+.compare{background:#f3f3f5;border:1px solid #ececf0;border-radius:12px;padding:10px 12px;margin:10px 0}
+.compare .lab{color:#606672;font-size:13px}
 .compare .val{font-size:17px;font-weight:700}
-.warn{color:#fbbf24}.bad{color:#f87171}
+.warn{color:#b45309}.bad{color:#ca3a31}
 .tblwrap{overflow-x:auto}
 table.week{width:100%;min-width:640px;border-collapse:collapse}
 table.week th,table.week td{padding:7px 8px;text-align:right;white-space:nowrap}
-table.week th:first-child,table.week td:first-child{text-align:left;position:sticky;left:0;background:#12302d}
-table.week tbody tr:nth-child(even) td{background:#0e2724}
-table.week tbody tr:nth-child(even) td:first-child{background:#0e2724}
-table.week tr.total td{border-top:1px solid #1d4742;font-weight:700}
+table.week th:first-child,table.week td:first-child{text-align:left;position:sticky;left:0;background:#fff}
+table.week tbody tr:nth-child(even) td{background:#f6f6f7}
+table.week tbody tr:nth-child(even) td:first-child{background:#f6f6f7}
+table.week tr.total td{border-top:1px solid #e0e2e8;font-weight:700}
 """
 
 
