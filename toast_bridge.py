@@ -5,9 +5,16 @@ Drop into main-hub and register:
     app.register_blueprint(toast_bp)
 
 Railway env vars (William fills these in the Railway dashboard; never in chat):
-    TOAST_CLIENT_ID, TOAST_CLIENT_SECRET
-    TOAST_GUID_BV            (add TOAST_GUID_MP / TOAST_GUID_CU when unlocked)
+    TOAST_CLIENT_ID, TOAST_CLIENT_SECRET          (BV credential)
+    TOAST_GUID_BV
+    TOAST_CLIENT_ID_2, TOAST_CLIENT_SECRET_2      (Mian_Data credential,
+                                                   activated 2026-12-17 for
+                                                   CU / MP / 3540 Homestead)
+    TOAST_GUID_MP, TOAST_GUID_CU
     DASHBOARD_TOKEN          (any long random string; protects this endpoint)
+
+BV and MP/CU sit under different Toast credentials, so one client pair
+cannot read all three stores; MP/CU use the _2 pair when it is set.
 
 Endpoint:
     GET /api/toast/today?date=YYYY-MM-DD   (date optional, default today PT)
@@ -34,16 +41,27 @@ from flask import Blueprint, jsonify, request
 toast_bp = Blueprint("toast_bridge", __name__)
 BASE = "https://ws-api.toasttab.com"
 PT = ZoneInfo("America/Los_Angeles")
-_token_cache = {"value": None, "expires_at": 0}
+_token_cache = {}  # client_id -> (access_token, expires_at)
 
 
-def _toast_token():
+def _credentials(code):
+    """Per-store credential: MP/CU prefer the _2 (Mian_Data) pair."""
+    if code in ("MP", "CU") and os.environ.get("TOAST_CLIENT_ID_2"):
+        return (os.environ["TOAST_CLIENT_ID_2"],
+                os.environ["TOAST_CLIENT_SECRET_2"])
+    return (os.environ["TOAST_CLIENT_ID"],
+            os.environ["TOAST_CLIENT_SECRET"])
+
+
+def _toast_token(code):
+    client_id, client_secret = _credentials(code)
     now = datetime.now(timezone.utc).timestamp()
-    if _token_cache["value"] and now < _token_cache["expires_at"] - 60:
-        return _token_cache["value"]
+    cached = _token_cache.get(client_id)
+    if cached and now < cached[1] - 60:
+        return cached[0]
     body = json.dumps({
-        "clientId": os.environ["TOAST_CLIENT_ID"],
-        "clientSecret": os.environ["TOAST_CLIENT_SECRET"],
+        "clientId": client_id,
+        "clientSecret": client_secret,
         "userAccessType": "TOAST_MACHINE_CLIENT",
     }).encode()
     req = urllib.request.Request(
@@ -52,15 +70,15 @@ def _toast_token():
     with urllib.request.urlopen(req, timeout=30) as resp:
         data = json.load(resp)
     token = data["token"]
-    _token_cache["value"] = token["accessToken"]
-    _token_cache["expires_at"] = now + int(token.get("expiresIn", 1800))
-    return _token_cache["value"]
+    _token_cache[client_id] = (token["accessToken"],
+                               now + int(token.get("expiresIn", 1800)))
+    return token["accessToken"]
 
 
-def _get(path, guid, params):
+def _get(path, code, guid, params):
     url = BASE + path + "?" + urllib.parse.urlencode(params)
     req = urllib.request.Request(url, headers={
-        "Authorization": "Bearer " + _toast_token(),
+        "Authorization": "Bearer " + _toast_token(code),
         "Toast-Restaurant-External-ID": guid,
     })
     with urllib.request.urlopen(req, timeout=60) as resp:
@@ -183,10 +201,10 @@ def aggregate_labor(entries, now=None):
             "zero_hour_entries": sum(p["zero_hour"] for p in people.values())}
 
 
-def store_summary(guid, business_date):
-    orders = _get("/orders/v2/ordersBulk", guid, {"businessDate": business_date})
-    cash = _get("/cashmgmt/v1/entries", guid, {"businessDate": business_date})
-    labor = _get("/labor/v1/timeEntries", guid, {"businessDate": business_date})
+def store_summary(code, guid, business_date):
+    orders = _get("/orders/v2/ordersBulk", code, guid, {"businessDate": business_date})
+    cash = _get("/cashmgmt/v1/entries", code, guid, {"businessDate": business_date})
+    labor = _get("/labor/v1/timeEntries", code, guid, {"businessDate": business_date})
     summary = aggregate_orders(orders)
     summary.update(aggregate_cash(cash))
     summary["expected_cash_est"] = round(
@@ -210,7 +228,7 @@ def toast_today():
             stores[code] = {"status": "not_configured"}
             continue
         try:
-            stores[code] = store_summary(guid, business_date)
+            stores[code] = store_summary(code, guid, business_date)
         except urllib.error.HTTPError as exc:
             stores[code] = {"status": "error", "http": exc.code}
         except Exception as exc:  # keep other stores usable
