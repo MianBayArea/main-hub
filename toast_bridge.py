@@ -100,6 +100,13 @@ def aggregate_orders(orders):
     selections_gross = selections_voided = deferred = 0.0
     refunds = amount_due = payment_tips = cash_tips = 0.0
     payments_by_type = defaultdict(float)
+    # Calibration diagnostics (2026-12-17): MP/CU net_sales and cash both
+    # ran over Toast Web by the same amount (MP +$21.43, CU +$10.80 on
+    # 2026-12-16; BV exact, cash $0), so the gap sits inside cash payments.
+    # These fields identify it on the next read without changing net_sales.
+    refund_amount = tip_refund_amount = cash_refund_amount = 0.0
+    voided_payments = voided_cash = cash_tendered = 0.0
+    payments_on_open_checks = cash_on_open_checks = 0.0
     count = 0
     for order in orders or []:
         if order.get("voided") or order.get("deleted"):
@@ -129,9 +136,22 @@ def aggregate_orders(orders):
                 for disc in sel.get("appliedDiscounts") or []:
                     selection_discounts += float(disc.get("discountAmount") or 0)
             for pay in check.get("payments") or []:
-                if pay.get("voided"):
-                    continue
                 amt = float(pay.get("amount") or 0)
+                if pay.get("voided"):
+                    voided_payments += amt
+                    if pay.get("type") == "CASH":
+                        voided_cash += amt
+                    continue
+                refund = pay.get("refund") or {}
+                refund_amount += float(refund.get("refundAmount") or 0)
+                tip_refund_amount += float(refund.get("tipRefundAmount") or 0)
+                if pay.get("type") == "CASH":
+                    cash_refund_amount += float(refund.get("refundAmount") or 0)
+                    cash_tendered += float(pay.get("amountTendered") or 0)
+                if float(check.get("amountDue") or 0) > 0:
+                    payments_on_open_checks += amt
+                    if pay.get("type") == "CASH":
+                        cash_on_open_checks += amt
                 payments_by_type[pay.get("type") or "UNKNOWN"] += amt
                 payment_tips += float(pay.get("tipAmount") or 0)
                 if pay.get("type") == "CASH":
@@ -159,7 +179,22 @@ def aggregate_orders(orders):
             "refunds": round(refunds, 2),
             "amount_due": round(amount_due, 2),
             "payments_by_type": {k: round(v, 2)
-                                  for k, v in payments_by_type.items()}}
+                                  for k, v in payments_by_type.items()},
+            "refund_amount": round(refund_amount, 2),
+            "tip_refund_amount": round(tip_refund_amount, 2),
+            "cash_refund_amount": round(cash_refund_amount, 2),
+            "voided_payments": round(voided_payments, 2),
+            "voided_cash": round(voided_cash, 2),
+            "cash_tendered": round(cash_tendered, 2),
+            "payments_on_open_checks": round(payments_on_open_checks, 2),
+            "cash_on_open_checks": round(cash_on_open_checks, 2),
+            # Candidates to compare against Toast Web on a closed day;
+            # whichever matches MP and CU (and keeps BV exact) becomes
+            # net_sales / expected cash.
+            "net_sales_minus_cash_tips": round(
+                payments_total - tax - deferred - cash_tips, 2),
+            "net_sales_minus_refunds": round(
+                payments_total - tax - deferred - refund_amount, 2)}
 
 
 def aggregate_cash(entries):
@@ -247,12 +282,7 @@ def toast_today():
         try:
             stores[code] = store_summary(code, guid, business_date)
         except urllib.error.HTTPError as exc:
-            try:
-                detail = exc.read().decode("utf-8", "replace")[:500]
-            except Exception:
-                detail = ""
-            stores[code] = {"status": "error", "http": exc.code,
-                            "detail": detail}
+            stores[code] = {"status": "error", "http": exc.code}
         except Exception as exc:  # keep other stores usable
             stores[code] = {"status": "error", "detail": type(exc).__name__}
     return jsonify({"business_date": business_date, "stores": stores})
