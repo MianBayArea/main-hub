@@ -233,7 +233,8 @@ def aggregate_labor(entries, now=None, names=None):
         emp = (e.get("employeeReference") or {}).get("guid") or "unknown"
         p = people.setdefault(emp, {"hours": 0.0, "punches": 0,
                                     "open_since": None, "zero_hour": 0,
-                                    "missing_in": 0, "missing_out": 0})
+                                    "missing_in": 0, "missing_out": 0,
+                                    "segments": []})  # (start, hours, wage)
         p["punches"] += 1
         start, end = _parse_dt(e.get("inDate")), _parse_dt(e.get("outDate"))
         if start and end:
@@ -244,12 +245,15 @@ def aggregate_labor(entries, now=None, names=None):
                     if bs and be:
                         hrs -= (be - bs).total_seconds() / 3600
             p["hours"] += max(hrs, 0)
+            p["segments"].append((start, max(hrs, 0), e.get("hourlyWage")))
             if hrs <= 0:
                 p["zero_hour"] += 1
         elif start:
             p["open_since"] = start
             p["missing_out"] += 1
-            p["hours"] += max((now - start).total_seconds() / 3600, 0)
+            open_hrs = max((now - start).total_seconds() / 3600, 0)
+            p["hours"] += open_hrs
+            p["segments"].append((start, open_hrs, e.get("hourlyWage")))
         elif end:
             p["missing_in"] += 1
     ot = [{"employee_guid": g, "name": names.get(g),
@@ -266,7 +270,37 @@ def aggregate_labor(entries, now=None, names=None):
                "hours": round(p["hours"], 2)}
               for g, p in people.items()
               if p["missing_in"] or p["missing_out"] or p["zero_hour"]]
+    # Labor cost: TimeEntry.hourlyWage (null = salaried / no wage on file).
+    # Combine punches per person first (William's rule): first 8h regular,
+    # beyond 8h at 1.5x, segments in chronological order so a person with
+    # two jobs/wages is priced per segment. People with hours but no wage
+    # are counted, never priced by guessing.
+    labor_cost = 0.0
+    missing_wage_people = 0
+    employees = []
+    for g, p in people.items():
+        cost, remaining_regular, has_wage = 0.0, 8.0, False
+        for _start, hrs, wage in sorted(p["segments"],
+                                        key=lambda seg: seg[0]):
+            if wage is None:
+                continue
+            has_wage = True
+            regular = min(hrs, remaining_regular)
+            remaining_regular -= regular
+            cost += regular * float(wage) + (hrs - regular) * float(wage) * 1.5
+        if p["hours"] > 0 and not has_wage:
+            missing_wage_people += 1
+        labor_cost += cost
+        employees.append({"employee_guid": g, "name": names.get(g),
+                          "hours": round(p["hours"], 2),
+                          "ot_hours": round(max(p["hours"] - 8, 0), 2),
+                          "labor_cost": round(cost, 2) if has_wage else None})
+    employees.sort(key=lambda e: -e["hours"])
     return {"clocked_in_people": len(people), "ot_people": len(ot),
+            "total_hours": round(sum(p["hours"] for p in people.values()), 2),
+            "labor_cost": round(labor_cost, 2),
+            "labor_cost_missing_people": missing_wage_people,
+            "employees": employees,
             "missed_punches": missed,
             "ot_hours": round(sum(o["ot_hours"] for o in ot), 2),
             "ot": ot, "still_clocked_in": open_punches,
