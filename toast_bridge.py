@@ -210,7 +210,8 @@ def aggregate_cash(entries):
             "entries_excl_collected": round(excl_collected, 2)}
 
 
-def aggregate_labor(entries, now=None):
+def aggregate_labor(entries, now=None, names=None):
+    names = names or {}
     """Combine one person's punches before judging OT (William's rule)."""
     now = now or datetime.now(timezone.utc)
     people = {}
@@ -219,7 +220,8 @@ def aggregate_labor(entries, now=None):
             continue
         emp = (e.get("employeeReference") or {}).get("guid") or "unknown"
         p = people.setdefault(emp, {"hours": 0.0, "punches": 0,
-                                    "open_since": None, "zero_hour": 0})
+                                    "open_since": None, "zero_hour": 0,
+                                    "missing_in": 0, "missing_out": 0})
         p["punches"] += 1
         start, end = _parse_dt(e.get("inDate")), _parse_dt(e.get("outDate"))
         if start and end:
@@ -234,15 +236,26 @@ def aggregate_labor(entries, now=None):
                 p["zero_hour"] += 1
         elif start:
             p["open_since"] = start
+            p["missing_out"] += 1
             p["hours"] += max((now - start).total_seconds() / 3600, 0)
-    ot = [{"employee_guid": g, "hours": round(p["hours"], 2),
+        elif end:
+            p["missing_in"] += 1
+    ot = [{"employee_guid": g, "name": names.get(g),
+           "hours": round(p["hours"], 2),
            "ot_hours": round(p["hours"] - 8, 2)}
           for g, p in people.items() if p["hours"] > 8]
-    open_punches = [{"employee_guid": g,
+    open_punches = [{"employee_guid": g, "name": names.get(g),
                      "clocked_in_pt": p["open_since"].astimezone(PT).isoformat(),
                      "hours_so_far": round(p["hours"], 2)}
                     for g, p in people.items() if p["open_since"]]
+    missed = [{"employee_guid": g, "name": names.get(g),
+               "detail": ("忘打上班卡" if p["missing_in"] else
+                          "忘打下班卡" if p["missing_out"] else "零工时记录"),
+               "hours": round(p["hours"], 2)}
+              for g, p in people.items()
+              if p["missing_in"] or p["missing_out"] or p["zero_hour"]]
     return {"clocked_in_people": len(people), "ot_people": len(ot),
+            "missed_punches": missed,
             "ot_hours": round(sum(o["ot_hours"] for o in ot), 2),
             "ot": ot, "still_clocked_in": open_punches,
             "zero_hour_entries": sum(p["zero_hour"] for p in people.values())}
@@ -265,7 +278,18 @@ def store_summary(code, guid, business_date):
     summary["expected_cash_est"] = round(
         summary["cash_payments"] - summary.get("hidden_cash_tips", 0)
         + summary["entries_excl_collected"], 2)
-    summary.update(aggregate_labor(labor))
+    names = {}
+    try:
+        for emp in _get("/labor/v1/employees", code, guid, {}) or []:
+            full = " ".join(x for x in [emp.get("firstName"),
+                                        emp.get("lastName")] if x)
+            if emp.get("guid") and full:
+                names[emp["guid"]] = full
+            if emp.get("v2EmployeeGuid") and full:
+                names[emp["v2EmployeeGuid"]] = full
+    except Exception:
+        pass
+    summary.update(aggregate_labor(labor, names=names))
     return summary
 
 
