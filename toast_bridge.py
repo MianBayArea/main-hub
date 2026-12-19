@@ -1160,7 +1160,11 @@ def share_page():
         f'<tbody>{rows}</tbody></table></div></div>')
 
     # 本周面点 MP+CU (Mon to selected day), 三页签: 汇总/MP/CU,
-    # 每页签 8 产品份/颗/金额 + 上周同期对比 (颗/金额).
+    # 份/颗/金额 + 上周同期对比 (颗/金额). CU 只计水饺类 5 产品,
+    # 不含港式 (虾饺/烧麦/叉烧包); 汇总港式只含 MP.
+    _HK = ("虾饺", "烧麦", "叉烧包")
+    _DUMPLING = tuple(n for n, _e, _k, _p in _MIANDIAN if n not in _HK)
+
     def miandian_week(code, days):
         md = {name: {"portions": 0.0, "pieces": 0.0, "amount": 0.0}
               for name, _e, _k, _p in _MIANDIAN}
@@ -1172,6 +1176,8 @@ def share_page():
                 continue
             for name, vals in _miandian_totals(
                     s.get("items_by_name")).items():
+                if code == "CU" and name in _HK:
+                    continue
                 for k in md[name]:
                     md[name][k] += vals[k]
         return md if ok else None
@@ -1184,13 +1190,14 @@ def share_page():
 
     md_cur = {c: miandian_week(c, week_days) for c in ("MP", "CU")}
     md_prev = {c: miandian_week(c, prev_days) for c in ("MP", "CU")}
+    _ALL_PRODUCTS = tuple(n for n, _e, _k, _p in _MIANDIAN)
     md_tabs = [("all", "MP+CU 汇总",
                 md_sum(md_cur["MP"], md_cur["CU"]),
-                md_sum(md_prev["MP"], md_prev["CU"])),
-               ("mp", "MP", md_cur["MP"], md_prev["MP"]),
-               ("cu", "CU", md_cur["CU"], md_prev["CU"])]
+                md_sum(md_prev["MP"], md_prev["CU"]), _ALL_PRODUCTS),
+               ("mp", "MP", md_cur["MP"], md_prev["MP"], _ALL_PRODUCTS),
+               ("cu", "CU", md_cur["CU"], md_prev["CU"], _DUMPLING)]
 
-    def md_table(cur, prev):
+    def md_table(cur, prev, products):
         if cur is None:
             return '<div class="muted">数据暂不可用</div>'
 
@@ -1205,10 +1212,11 @@ def share_page():
             f"<td>{v['pieces']:,.0f}</td><td>{_money(v['amount'])}</td>"
             f'<td class="cmp">{cmp_cell(v, prev[name] if prev else None)}'
             f"</td></tr>"
-            for name, v in cur.items())
-        tot = {k: sum(v[k] for v in cur.values())
+            for name in products
+            for v in (cur[name],))
+        tot = {k: sum(cur[n][k] for n in products)
                for k in ("portions", "pieces", "amount")}
-        ptot = ({k: sum(v[k] for v in prev.values()) for k in tot}
+        ptot = ({k: sum(prev[n][k] for n in products) for k in tot}
                 if prev else None)
         return ('<div class="tblwrap"><table><tr><th>产品</th><th>份数</th>'
                 '<th>颗数</th><th>金额</th>'
@@ -1224,12 +1232,12 @@ def share_page():
         f'<button type="button" id="mdtab-{tid}"'
         f'{" class=\"on\"" if i == 0 else ""}'
         f' onclick="mdShow(\'{tid}\')">{label}</button>'
-        for i, (tid, label, _c, _p) in enumerate(md_tabs))
+        for i, (tid, label, _c, _p, _pr) in enumerate(md_tabs))
     tab_panes = "".join(
         f'<div id="mdpane-{tid}"'
         f'{" style=\"display:none\"" if i else ""}>'
-        f'{md_table(cur, prev)}</div>'
-        for i, (tid, _label, cur, prev) in enumerate(md_tabs))
+        f'{md_table(cur, prev, products)}</div>'
+        for i, (tid, _label, cur, prev, products) in enumerate(md_tabs))
     parts.append(
         f'<div class="card"><h2>本周面点销量'
         f'（{monday.isoformat()} 起）</h2>'
