@@ -440,6 +440,248 @@ def toast_closing_push():
 
 
 # ---------------------------------------------------------------------------
+# Lark Base API read-only pull (replaces browser closing reads).
+# Custom app "Mian Dashboard Data" (bitable readonly scopes); credentials
+# in Railway env LARK_APP_ID / LARK_APP_SECRET, never in chat. The app
+# must be a collaborator (Can view) on each Base it reads.
+#   GET /api/lark/closing?days=14   Bearer DASHBOARD_TOKEN
+#   GET /api/lark/base?app_token=..&table=<name or table_id>
+# ---------------------------------------------------------------------------
+LARK_BASE = "https://open.larksuite.com/open-apis"
+CLOSING_APP_TOKEN = "IgPcbPwbdaCmLosLtAquPwmktye"
+_lark_token_cache = {}  # app_id -> (tenant_access_token, expires_at)
+
+
+class _LarkError(Exception):
+    def __init__(self, code, msg):
+        super().__init__(f"lark {code}: {msg}")
+        self.code = code
+        self.msg = msg
+
+
+def _lark_token():
+    app_id = os.environ.get("LARK_APP_ID", "")
+    app_secret = os.environ.get("LARK_APP_SECRET", "")
+    if not app_id or not app_secret:
+        raise _LarkError("not_configured",
+                         "LARK_APP_ID/LARK_APP_SECRET not set in Railway")
+    now = datetime.now(timezone.utc).timestamp()
+    cached = _lark_token_cache.get(app_id)
+    if cached and now < cached[1] - 120:
+        return cached[0]
+    body = json.dumps({"app_id": app_id, "app_secret": app_secret}).encode()
+    req = urllib.request.Request(
+        LARK_BASE + "/auth/v3/tenant_access_token/internal", data=body,
+        headers={"Content-Type": "application/json"}, method="POST")
+    with urllib.request.urlopen(req, timeout=30) as resp:
+        data = json.load(resp)
+    if data.get("code") != 0:
+        raise _LarkError(data.get("code"), data.get("msg", ""))
+    token = data["tenant_access_token"]
+    _lark_token_cache[app_id] = (token, now + int(data.get("expire", 7200)))
+    return token
+
+
+def _lark_get(path, params=None):
+    url = LARK_BASE + path
+    if params:
+        url += "?" + urllib.parse.urlencode(params)
+    req = urllib.request.Request(
+        url, headers={"Authorization": "Bearer " + _lark_token()})
+    with urllib.request.urlopen(req, timeout=60) as resp:
+        data = json.load(resp)
+    if data.get("code") != 0:
+        raise _LarkError(data.get("code"), data.get("msg", ""))
+    return data.get("data") or {}
+
+
+def _lark_tables(app_token):
+    data = _lark_get(f"/bitable/v1/apps/{app_token}/tables",
+                     {"page_size": 100})
+    return data.get("items") or []
+
+
+def _lark_records(app_token, table_id, cap=5000):
+    records, page_token = [], None
+    while len(records) < cap:
+        params = {"page_size": 500}
+        if page_token:
+            params["page_token"] = page_token
+        data = _lark_get(
+            f"/bitable/v1/apps/{app_token}/tables/{table_id}/records",
+            params)
+        records.extend(data.get("items") or [])
+        if not data.get("has_more"):
+            break
+        page_token = data.get("page_token")
+        if not page_token:
+            break
+    return records
+
+
+def _lark_text(v):
+    """Normalize a Lark field value to plain text (or None)."""
+    if v is None:
+        return None
+    if isinstance(v, str):
+        return v.strip() or None
+    if isinstance(v, (int, float)):
+        return str(v)
+    if isinstance(v, dict):
+        return _lark_text(v.get("text") or v.get("name") or v.get("value"))
+    if isinstance(v, list):
+        parts = [_lark_text(x) for x in v]
+        parts = [p for p in parts if p]
+        return ", ".join(parts) if parts else None
+    return None
+
+
+def _lark_num(v):
+    """Number field: unfilled -> None, filled 0 stays 0."""
+    if v is None or v == "":
+        return None
+    if isinstance(v, list):
+        v = v[0] if v else None
+        if isinstance(v, dict):
+            v = v.get("text")
+    try:
+        return round(float(str(v).replace(",", "").replace("$", "")), 2)
+    except (TypeError, ValueError):
+        return None
+
+
+def _lark_date(v):
+    """Date/datetime field -> PT calendar date (YYYY-MM-DD) or None."""
+    if v is None or v == "":
+        return None
+    if isinstance(v, (int, float)) or (isinstance(v, str)
+                                       and v.strip().isdigit()):
+        ts = float(v)
+        if ts > 1e11:  # milliseconds
+            ts /= 1000
+        return datetime.fromtimestamp(ts, PT).strftime("%Y-%m-%d")
+    text = _lark_text(v)
+    if not text:
+        return None
+    m = _re.search(r"(\d{4})[/-](\d{1,2})[/-](\d{1,2})", text)
+    if m:
+        return "%04d-%02d-%02d" % (int(m.group(1)), int(m.group(2)),
+                                   int(m.group(3)))
+    return None
+
+
+def _bridge_authed():
+    expected = os.environ.get("DASHBOARD_TOKEN", "")
+    supplied = request.headers.get("Authorization", "").removeprefix("Bearer ")
+    return bool(expected) and hmac.compare_digest(supplied, expected)
+
+
+# table name -> (store code, cash field, tips field, filer field,
+#                closing-type filter value or None)
+_CLOSING_TABLES = {
+    "MIAN Milpitas": ("MP", "Cash Today", "Total tips", "Name",
+                      "Final Closing"),
+    "MIAN Cupertino": ("CU", "Today's Cash", "Total Tips", "Name", None),
+    "BV Mountain View": ("BV", "Cash", "Total Tips", "Name.", None),
+}
+
+
+@toast_bp.route("/api/lark/closing")
+def lark_closing():
+    if not _bridge_authed():
+        return jsonify({"error": "unauthorized"}), 401
+    try:
+        days = max(1, min(60, int(request.args.get("days", 14))))
+    except ValueError:
+        days = 14
+    from datetime import timedelta
+    cutoff = (datetime.now(PT).date()
+              - timedelta(days=days - 1)).isoformat()
+    try:
+        tables = {t.get("name"): t.get("table_id")
+                  for t in _lark_tables(CLOSING_APP_TOKEN)}
+    except _LarkError as exc:
+        return jsonify({"ok": False, "error": str(exc),
+                        "code": exc.code}), 502
+    except Exception as exc:
+        return jsonify({"ok": False,
+                        "error": type(exc).__name__}), 502
+    records, errors = [], {}
+    for name, (store, cash_f, tips_f, filer_f, type_filter) \
+            in _CLOSING_TABLES.items():
+        table_id = tables.get(name)
+        if not table_id:
+            errors[store] = f"table not found: {name}"
+            continue
+        try:
+            rows = _lark_records(CLOSING_APP_TOKEN, table_id)
+        except _LarkError as exc:
+            errors[store] = str(exc)
+            continue
+        except Exception as exc:
+            errors[store] = type(exc).__name__
+            continue
+        by_date = {}
+        for row in rows:
+            fields = row.get("fields") or {}
+            if type_filter and _lark_text(
+                    fields.get("Closing Type")) != type_filter:
+                continue
+            day = _lark_date(fields.get("Date"))
+            if not day or day < cutoff:
+                continue
+            # Later record for the same day wins (re-filed closing).
+            by_date[day] = {
+                "store": store,
+                "date": day,
+                "lark_cash": _lark_num(fields.get(cash_f)),
+                "cash_tips": _lark_num(fields.get(tips_f)),
+                "filer": _lark_text(fields.get(filer_f)),
+            }
+        records.extend(by_date[d] for d in sorted(by_date))
+    records.sort(key=lambda r: (r["date"], r["store"]))
+    return jsonify({"ok": not errors, "days": days, "cutoff": cutoff,
+                    "records": records, "errors": errors})
+
+
+@toast_bp.route("/api/lark/base")
+def lark_base():
+    if not _bridge_authed():
+        return jsonify({"error": "unauthorized"}), 401
+    app_token = request.args.get("app_token", "")
+    table = request.args.get("table", "")
+    if not app_token or not table:
+        return jsonify({"error": "app_token and table required"}), 400
+    try:
+        tables = _lark_tables(app_token)
+        match = next((t for t in tables
+                      if t.get("name") == table
+                      or t.get("table_id") == table), None)
+        if not match:
+            return jsonify({"ok": False, "error": "table not found",
+                            "tables": [t.get("name") for t in tables]}), 404
+        rows = _lark_records(app_token, match["table_id"])
+    except _LarkError as exc:
+        return jsonify({"ok": False, "error": str(exc),
+                        "code": exc.code}), 502
+    except Exception as exc:
+        return jsonify({"ok": False,
+                        "error": type(exc).__name__}), 502
+    out = []
+    for row in rows:
+        fields = {}
+        for key, val in (row.get("fields") or {}).items():
+            if isinstance(val, (int, float)) or val is None:
+                fields[key] = val
+            else:
+                fields[key] = _lark_text(val)
+        out.append({"record_id": row.get("record_id"), "fields": fields})
+    return jsonify({"ok": True, "table": match.get("name"),
+                    "table_id": match["table_id"],
+                    "count": len(out), "records": out})
+
+
+# ---------------------------------------------------------------------------
 # Read-only share page: GET /share (PIN protected, auto-updating)
 #
 # PIN: env DASHBOARD_SHARE_PIN overrides the default below. After a correct
@@ -587,14 +829,21 @@ def _money(v):
     return f"${float(v or 0):,.2f}"
 
 
-def _delta(cur, prev, money=True):
+def _delta(cur, prev, money=True, invert=False, hours=False):
+    # invert=True for cost metrics （人工/工时）: increase is bad (red).
     if prev is None:
         return '<span class="muted">上周无数据</span>'
     diff = cur - prev
     pct = (diff / prev * 100) if prev else 0.0
-    cls = "up" if diff >= 0 else "down"
+    good = diff <= 0 if invert else diff >= 0
+    cls = "up" if good else "down"
     arrow = "▲" if diff >= 0 else "▼"
-    val = _money(abs(diff)) if money else f"{abs(diff):,.0f}"
+    if money:
+        val = _money(abs(diff))
+    elif hours:
+        val = f"{abs(diff):,.1f}h"
+    else:
+        val = f"{abs(diff):,.0f}"
     sign = "+" if diff >= 0 else "−"
     return (f'<span class="{cls}">{arrow} {sign}{val} '
             f'({sign}{abs(pct):.1f}%)</span>')
@@ -642,6 +891,7 @@ table.week th:first-child,table.week td:first-child{text-align:left;position:sti
 table.week tbody tr:nth-child(even) td{background:#f6f6f7}
 table.week tbody tr:nth-child(even) td:first-child{background:#f6f6f7}
 table.week tr.total td{border-top:1px solid #e0e2e8;font-weight:700}
+table.week th.cmp,table.week td.cmp{text-align:left}
 """
 
 
@@ -723,16 +973,16 @@ def share_page():
 
     # Prefetch everything in parallel: a Thu/Fri view needs ~8 days x 3
     # stores and sequential Toast calls exceed the worker timeout.
-    # Current week is full (cash + labor for the week table); last week
-    # only needs sales/orders for the comparison.
+    # Both weeks full: last week also needs labor_cost/total_hours for
+    # the 人工/工时同期对比.
     from concurrent.futures import ThreadPoolExecutor
-    jobs = {(code, d, True) for code in _STORE_LABELS for d in week_days}
-    jobs |= {(code, d, False) for code in _STORE_LABELS for d in prev_days}
+    jobs = {(code, d, True) for code in _STORE_LABELS
+            for d in week_days + prev_days}
     with ThreadPoolExecutor(max_workers=12) as pool:
         list(pool.map(lambda j: _store_day(j[0], j[1], full=j[2]), jobs))
 
     cur_week = week_totals(week_days, full=True)
-    prev_week = week_totals(prev_days)
+    prev_week = week_totals(prev_days, full=True)
     updated = datetime.now(PT).strftime("%m/%d %H:%M")
 
     parts = [f"<h1>Mian 三店总览</h1>"
@@ -802,9 +1052,12 @@ def share_page():
         week_row = ""
         if cw:
             week_row = (
-                f'<div class="row"><span>本周至今较上周同期</span><span>'
+                f'<div class="row"><span>本周至今较上周同期</span>'
+                f'<span style="text-align:right">'
                 f'销售额 {_delta(cw["net_sales"], pw["net_sales"] if pw else None)}'
                 f' · 订单 {_delta(cw["orders"], pw["orders"] if pw else None, money=False)}'
+                f'<br>人工 {_delta(cw["labor_cost"], pw["labor_cost"] if pw else None, invert=True)}'
+                f' · 工时 {_delta(cw["total_hours"], pw["total_hours"] if pw else None, money=False, invert=True, hours=True)}'
                 f'</span></div>')
         parts.append(
             f'<div class="card"><h2>{store_title(code, label)}</h2>'
@@ -836,7 +1089,9 @@ def share_page():
                     f'{denom} 天</div>')
         cmp_html = (
             f'销售额 {_delta(agg["net_sales"], prev["net_sales"] if prev else None)}'
-            f'<br>订单 {_delta(agg["orders"], prev["orders"] if prev else None, money=False)}')
+            f'<br>订单 {_delta(agg["orders"], prev["orders"] if prev else None, money=False)}'
+            f'<br>人工 {_delta(agg["labor_cost"], prev["labor_cost"] if prev else None, invert=True)}'
+            f'<br>工时 {_delta(agg["total_hours"], prev["total_hours"] if prev else None, money=False, invert=True, hours=True)}')
         cls = ' class="total"' if total else ""
         first = label if total else store_title(code, label)
         return (f'<tr{cls}><td>{first}</td>'
@@ -846,7 +1101,7 @@ def share_page():
                 f'<td>{_money(agg["cash_tips"])}{tips_sub}</td>'
                 f'<td>{_money(agg["labor_cost"])}</td>'
                 f'<td>{agg["total_hours"]:,.1f}h</td>'
-                f'<td>{cmp_html}</td></tr>')
+                f'<td class="cmp">{cmp_html}</td></tr>')
 
     rows = "".join(week_row_html(code, label, cur_week.get(code),
                                  prev_week.get(code))
@@ -863,7 +1118,7 @@ def share_page():
         f'已计 {len(week_days)} 天）</h2><div class="tblwrap">'
         f'<table class="week"><thead><tr><th>门店</th><th>净销售额</th>'
         f'<th>订单</th><th>Cash</th><th>Cash Tips</th><th>人工</th>'
-        f'<th>工时</th><th>同期对比</th></tr></thead>'
+        f'<th>工时</th><th class="cmp">同期对比</th></tr></thead>'
         f'<tbody>{rows}</tbody></table></div></div>')
 
     # MP 本周面点 (Mon to selected day)

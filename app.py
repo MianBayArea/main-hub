@@ -67,7 +67,7 @@ def interface_script():
 
 @app.before_request
 def guard():
-    if request.path.startswith("/api/toast/") or request.path == "/share":
+    if request.path.startswith(("/api/toast/", "/api/lark/")) or request.path == "/share":
         return
     if request.endpoint in [
         "login",
