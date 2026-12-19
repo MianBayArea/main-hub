@@ -654,6 +654,11 @@ def lark_closing():
                     tips_f, "Total tips", "Total Tips")),
                 "filer": _lark_text(_field(filer_f, "Name", "Name.")),
             }
+        if not by_date:
+            sample_fields = sorted((rows[0].get("fields") or {}).keys()) \
+                if rows else []
+            errors[store] = (f"no records kept (rows={len(rows)}, "
+                             f"fields={sample_fields})")
         records.extend(by_date[d] for d in sorted(by_date))
     records.sort(key=lambda r: (r["date"], r["store"]))
     return jsonify({"ok": not errors, "days": days, "cutoff": cutoff,
