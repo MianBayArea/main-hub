@@ -636,7 +636,19 @@ def lark_closing():
             if type_filter and _lark_text(
                     fields.get("Closing Type")) != type_filter:
                 continue
-            day = _lark_date(fields.get("Date"))
+            day = None
+            for _dk in ("Date", "Date/time", "Date/Time", "date",
+                        "Closing Date", "日期"):
+                if _dk in fields:
+                    day = _lark_date(fields[_dk])
+                    if day:
+                        break
+            if not day:  # any field whose name contains 'date'
+                for _dk, _dv in fields.items():
+                    if "date" in _dk.lower():
+                        day = _lark_date(_dv)
+                        if day:
+                            break
             if not day or day < cutoff:
                 continue
             def _field(primary, *alts):
