@@ -611,7 +611,16 @@ def lark_closing():
             in _CLOSING_TABLES.items():
         table_id = tables.get(name)
         if not table_id:
-            errors[store] = f"table not found: {name}"
+            # Fuzzy match: table names may carry extra spaces/suffixes.
+            key = {"MP": "milpitas", "CU": "cupertino",
+                   "BV": "mountain"}[store]
+            for tname, tid in tables.items():
+                if tname and key in tname.lower():
+                    table_id = tid
+                    break
+        if not table_id:
+            errors[store] = (f"table not found: {name}; "
+                             f"available: {sorted(t for t in tables if t)}")
             continue
         try:
             rows = _lark_records(CLOSING_APP_TOKEN, table_id)
@@ -630,13 +639,20 @@ def lark_closing():
             day = _lark_date(fields.get("Date"))
             if not day or day < cutoff:
                 continue
+            def _field(primary, *alts):
+                for key in (primary,) + alts:
+                    if key in fields:
+                        return fields[key]
+                return None
             # Later record for the same day wins (re-filed closing).
             by_date[day] = {
                 "store": store,
                 "date": day,
-                "lark_cash": _lark_num(fields.get(cash_f)),
-                "cash_tips": _lark_num(fields.get(tips_f)),
-                "filer": _lark_text(fields.get(filer_f)),
+                "lark_cash": _lark_num(_field(
+                    cash_f, "Cash Today", "Today's Cash", "Cash")),
+                "cash_tips": _lark_num(_field(
+                    tips_f, "Total tips", "Total Tips")),
+                "filer": _lark_text(_field(filer_f, "Name", "Name.")),
             }
         records.extend(by_date[d] for d in sorted(by_date))
     records.sort(key=lambda r: (r["date"], r["store"]))
