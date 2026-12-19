@@ -925,6 +925,11 @@ table.week tbody tr:nth-child(even) td{background:#f6f6f7}
 table.week tbody tr:nth-child(even) td:first-child{background:#f6f6f7}
 table.week tr.total td{border-top:1px solid #e0e2e8;font-weight:700}
 table.week th.cmp,table.week td.cmp{text-align:left}
+.tabs{display:flex;gap:8px;margin:0 0 10px}
+.tabs button{width:auto;margin:0;padding:7px 16px;font-size:14px;
+background:#f3f3f5;color:#606672;border:1px solid #e0e2e8;border-radius:999px}
+.tabs button.on{background:#35746e;border-color:#35746e;color:#fff}
+td.cmp{text-align:left}
 """
 
 
@@ -1154,28 +1159,86 @@ def share_page():
         f'<th>工时</th><th class="cmp">同期对比</th></tr></thead>'
         f'<tbody>{rows}</tbody></table></div></div>')
 
-    # MP 本周面点 (Mon to selected day)
-    md = {name: {"portions": 0.0, "pieces": 0.0, "amount": 0.0}
-          for name, _e, _k, _p in _MIANDIAN}
-    for d in week_days:
-        s = _store_day("MP", d, full=True)
-        if "status" in s:
-            continue
-        for name, vals in _miandian_totals(s.get("items_by_name")).items():
-            for k in md[name]:
-                md[name][k] += vals[k]
-    rows = "".join(
-        f"<tr><td>{name}</td><td>{v['portions']:,.0f}</td>"
-        f"<td>{v['pieces']:,.0f}</td><td>{_money(v['amount'])}</td></tr>"
-        for name, v in md.items())
-    tot_p = sum(v["portions"] for v in md.values())
-    tot_pc = sum(v["pieces"] for v in md.values())
-    tot_a = sum(v["amount"] for v in md.values())
+    # 本周面点 MP+CU (Mon to selected day), 三页签: 汇总/MP/CU,
+    # 每页签 8 产品份/颗/金额 + 上周同期对比 (颗/金额).
+    def miandian_week(code, days):
+        md = {name: {"portions": 0.0, "pieces": 0.0, "amount": 0.0}
+              for name, _e, _k, _p in _MIANDIAN}
+        ok = True
+        for d in days:
+            s = _store_day(code, d, full=True)
+            if "status" in s:
+                ok = False
+                continue
+            for name, vals in _miandian_totals(
+                    s.get("items_by_name")).items():
+                for k in md[name]:
+                    md[name][k] += vals[k]
+        return md if ok else None
+
+    def md_sum(a, b):
+        if a is None or b is None:
+            return None
+        return {name: {k: a[name][k] + b[name][k] for k in a[name]}
+                for name in a}
+
+    md_cur = {c: miandian_week(c, week_days) for c in ("MP", "CU")}
+    md_prev = {c: miandian_week(c, prev_days) for c in ("MP", "CU")}
+    md_tabs = [("all", "MP+CU 汇总",
+                md_sum(md_cur["MP"], md_cur["CU"]),
+                md_sum(md_prev["MP"], md_prev["CU"])),
+               ("mp", "MP", md_cur["MP"], md_prev["MP"]),
+               ("cu", "CU", md_cur["CU"], md_prev["CU"])]
+
+    def md_table(cur, prev):
+        if cur is None:
+            return '<div class="muted">数据暂不可用</div>'
+
+        def cmp_cell(v, pv):
+            if pv is None:
+                return '<span class="muted">上周无数据</span>'
+            return (f'颗 {_delta(v["pieces"], pv["pieces"], money=False)}'
+                    f'<br>金额 {_delta(v["amount"], pv["amount"])}')
+
+        rows = "".join(
+            f"<tr><td>{name}</td><td>{v['portions']:,.0f}</td>"
+            f"<td>{v['pieces']:,.0f}</td><td>{_money(v['amount'])}</td>"
+            f'<td class="cmp">{cmp_cell(v, prev[name] if prev else None)}'
+            f"</td></tr>"
+            for name, v in cur.items())
+        tot = {k: sum(v[k] for v in cur.values())
+               for k in ("portions", "pieces", "amount")}
+        ptot = ({k: sum(v[k] for v in prev.values()) for k in tot}
+                if prev else None)
+        return ('<div class="tblwrap"><table><tr><th>产品</th><th>份数</th>'
+                '<th>颗数</th><th>金额</th>'
+                '<th style="text-align:left">上周同期对比</th></tr>'
+                f'{rows}<tr class="total"><td>合计</td>'
+                f'<td>{tot["portions"]:,.0f}</td>'
+                f'<td>{tot["pieces"]:,.0f}</td>'
+                f'<td>{_money(tot["amount"])}</td>'
+                f'<td class="cmp">{cmp_cell(tot, ptot)}</td></tr>'
+                '</table></div>')
+
+    tab_btns = "".join(
+        f'<button type="button" id="mdtab-{tid}"'
+        f'{" class=\"on\"" if i == 0 else ""}'
+        f' onclick="mdShow(\'{tid}\')">{label}</button>'
+        for i, (tid, label, _c, _p) in enumerate(md_tabs))
+    tab_panes = "".join(
+        f'<div id="mdpane-{tid}"'
+        f'{" style=\"display:none\"" if i else ""}>'
+        f'{md_table(cur, prev)}</div>'
+        for i, (tid, _label, cur, prev) in enumerate(md_tabs))
     parts.append(
-        f'<div class="card"><h2>MP 本周面点销量'
+        f'<div class="card"><h2>本周面点销量'
         f'（{monday.isoformat()} 起）</h2>'
-        f'<table><tr><th>产品</th><th>份数</th><th>颗数</th><th>金额</th></tr>'
-        f'{rows}<tr class="total"><td>合计</td><td>{tot_p:,.0f}</td>'
-        f'<td>{tot_pc:,.0f}</td><td>{_money(tot_a)}</td></tr></table></div>')
+        f'<div class="tabs">{tab_btns}</div>{tab_panes}'
+        '<script>function mdShow(t){'
+        '["all","mp","cu"].forEach(function(x){'
+        'document.getElementById("mdpane-"+x).style.display='
+        'x===t?"":"none";'
+        'document.getElementById("mdtab-"+x).className='
+        'x===t?"on":"";});}</script></div>')
 
     return _share_page("".join(parts))
