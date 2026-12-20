@@ -109,6 +109,17 @@ def aggregate_orders(orders):
     refund_amount = tip_refund_amount = cash_refund_amount = 0.0
     voided_payments = voided_cash = cash_tendered = 0.0
     payments_on_open_checks = cash_on_open_checks = 0.0
+    # Hidden cash tips, per check (2026-12-19 fix): a cash payment's
+    # amount includes the cash tip (tipAmount=0), so on a cash-paid
+    # check sum(amount+tipAmount)-totalAmount is that check's cash tip.
+    # The old global version (payments_total+payment_tips-gross) also
+    # swept in excess from non-cash checks (e.g. BV 2026-12-19 raw
+    # excess $1,336.67 with only $227.19 cash payments, CU 2026-12-19
+    # $37.41 vs $5.00 real, MP 2026-12-18 $64.56 vs $17.59 real),
+    # clamping to cash_payments and zeroing/understating Toast Cash.
+    # Attribute excess only to checks that actually took cash.
+    cash_check_excess = noncash_check_excess = 0.0
+    excess_checks = []  # (excess, payment types, check total)
     count = 0
     for order in orders or []:
         if order.get("voided") or order.get("deleted"):
@@ -145,6 +156,8 @@ def aggregate_orders(orders):
                     deferred += amt
                 for disc in sel.get("appliedDiscounts") or []:
                     selection_discounts += float(disc.get("discountAmount") or 0)
+            check_pay_total = check_pay_tips = check_cash = 0.0
+            check_pay_types = set()
             for pay in check.get("payments") or []:
                 amt = float(pay.get("amount") or 0)
                 if pay.get("voided"):
@@ -163,6 +176,11 @@ def aggregate_orders(orders):
                     if pay.get("type") == "CASH":
                         cash_on_open_checks += amt
                 payments_by_type[pay.get("type") or "UNKNOWN"] += amt
+                check_pay_total += amt
+                check_pay_tips += float(pay.get("tipAmount") or 0)
+                check_pay_types.add(pay.get("type") or "UNKNOWN")
+                if pay.get("type") == "CASH":
+                    check_cash += amt
                 payment_tips += float(pay.get("tipAmount") or 0)
                 if pay.get("type") == "CASH":
                     cash_tips += float(pay.get("tipAmount") or 0)
@@ -170,7 +188,17 @@ def aggregate_orders(orders):
                     cash_payments += amt
                 if pay.get("refundStatus"):
                     refunds += amt
+            check_excess = check_pay_total + check_pay_tips - total
+            if abs(check_excess) > 0.005:
+                excess_checks.append((round(check_excess, 2),
+                                      sorted(check_pay_types),
+                                      round(total, 2)))
+            if check_cash > 0:
+                cash_check_excess += max(check_excess, 0.0)
+            else:
+                noncash_check_excess += check_excess
     payments_total = sum(payments_by_type.values())
+    excess_checks.sort(key=lambda x: -abs(x[0]))
     return {"orders": count,
             "payments_total": round(payments_total, 2),
             # Calibrated 2026-12-16 all stores vs Toast Web: check totals
@@ -178,7 +206,14 @@ def aggregate_orders(orders):
             # tipAmount field is 0), hence the hidden-cash-tip term below.
             "net_sales": round(gross - tax - payment_tips - deferred, 2),
             "hidden_cash_tips": round(max(0.0, min(
+                cash_payments, cash_check_excess)), 2),
+            "hidden_cash_tips_global": round(max(0.0, min(
                 cash_payments, payments_total + payment_tips - gross)), 2),
+            "cash_check_excess": round(cash_check_excess, 2),
+            "noncash_check_excess": round(noncash_check_excess, 2),
+            "top_excess_checks": [
+                {"excess": e, "pay_types": t, "check_total": tot}
+                for e, t, tot in excess_checks[:5]],
             "payment_tips": round(payment_tips, 2),
             "cash_tips": round(cash_tips, 2),
             "net_sales_est": round(net, 2),
