@@ -948,7 +948,7 @@ def _miandian_totals(items_by_name):
 
 
 
-# 面点过往 7 个完整周 (8 周窗口不含本周): 周均 + 按星期几日均.
+# 面点过往 7 个完整周 (8 周窗口不含本周): 周均 + 按星期几逐周实际.
 # 49 天 x MP/CU 订单拉取太慢, 不能同步算 (冷加载超 worker 超时).
 # 后台线程计算 + 文件缓存跨 worker 共享, 6h 有效; 页面先渲染
 # (计算中占位), 算好后刷新即显示. 无数据周/日跳过并标注样本数.
@@ -1010,32 +1010,27 @@ def _compute_md_hist(monday):
             "mp": avg_of(hist["MP"], all_products),
             "cu": avg_of(hist["CU"], dumpling)}
 
-    # 按星期几: MP+CU 每天合计, 失败或 0 颗的日子跳过.
-    wd_sum = {n: [0.0] * 7 for n in all_products}
-    wd_cnt = [0] * 7
-    for idx in range(49):
-        mp, cu = per_day["MP"][idx], per_day["CU"][idx]
-        if mp is None or cu is None:
-            continue
-        day_pieces = {n: mp[n] + cu[n] for n in all_products}
-        if sum(day_pieces.values()) <= 0:
-            continue
-        i = idx % 7
-        wd_cnt[i] += 1
-        for n in all_products:
-            wd_sum[n][i] += day_pieces[n]
-
-    def wd_avg(name):
-        return [(wd_sum[name][i] / wd_cnt[i]) if wd_cnt[i] else None
-                for i in range(7)]
-
-    series = [("全部", [sum(x for x in (wd_avg(n)[i]
-                                         for n in all_products)
-                             if x is not None) if wd_cnt[i] else None
-                         for i in range(7)])]
-    series += [(n, wd_avg(n)) for n in all_products]
-    return {"tabs": tabs,
-            "weekday": {"series": series, "cnt": wd_cnt}}
+    # 按星期几逐周实际: 每周每天 MP+CU 颗数 (全部 + 每产品),
+    # 不做平均. 拉取失败的日子为 None (显示 —), 0 颗照实显示.
+    weeks = []
+    for w in range(7):
+        series = []
+        for name in (None,) + all_products:
+            vals = []
+            for i in range(7):
+                idx = w * 7 + i
+                mp, cu = per_day["MP"][idx], per_day["CU"][idx]
+                if mp is None or cu is None:
+                    vals.append(None)
+                elif name is None:
+                    vals.append(sum(mp[n] + cu[n] for n in all_products))
+                else:
+                    vals.append(mp[name] + cu[name])
+            series.append(("全部" if name is None else name, vals))
+        weeks.append({"monday": hist_weeks[w][0].isoformat(),
+                      "series": series})
+    weeks.reverse()  # oldest -> most recent complete week
+    return {"tabs": tabs, "weeks": weeks}
 
 
 def _md_hist_refresh_async(monday):
@@ -1098,8 +1093,8 @@ def _md_hist_cached(monday):
             if age >= 600:  # cooldown over: retry in background
                 _md_hist_refresh_async(monday)
             return None
-        if age >= 6 * 3600:
-            _md_hist_refresh_async(monday)  # stale: serve + refresh
+        if age >= 6 * 3600 or "weeks" not in cached["data"]:
+            _md_hist_refresh_async(monday)  # stale/old format: refresh
         return cached["data"]
     _md_hist_refresh_async(monday)
     return None
@@ -1185,7 +1180,7 @@ table.week td:first-child{text-align:left;position:sticky;left:0;background:#fff
 table.week tbody tr:nth-child(even) td{background:#f6f6f7}
 table.week tbody tr:nth-child(even) td:first-child{background:#f6f6f7}
 table.week tr.total td{border-top:1px solid #e0e2e8;font-weight:700}
-table.week td.cmp{text-align:left;vertical-align:middle}
+table.week .sub{color:#606672;font-size:12px;font-weight:400;white-space:nowrap}
 table.week thead th.cmp{text-align:center;vertical-align:middle}
 .tabs{display:flex;gap:8px;margin:0 0 10px}
 .tabs button{width:auto;margin:0;padding:7px 16px;font-size:14px;
@@ -1528,29 +1523,32 @@ def share_page():
         denom = len(week_days) * (len(_STORE_LABELS) if total else 1)
         if not agg:
             return (f'<tr><td>{label}</td>'
-                    f'<td colspan="8" class="muted">数据暂不可用</td></tr>')
+                    f'<td colspan="7" class="muted">数据暂不可用</td></tr>')
         tips_sub = (f'<div class="sub">已填 {agg["tips_days"]}/'
                     f'{denom} 天</div>')
         lark_sub = (f'<div class="sub">已填 {agg["lark_days"]}/'
                     f'{denom} 天</div>')
         lark_cell = (_money(agg["lark_cash"]) if agg["lark_days"]
                      else '<span class="muted">未填</span>')
-        cmp_html = (
-            f'销售额 {_delta(agg["net_sales"], prev["net_sales"] if prev else None)}'
-            f'<br>订单 {_delta(agg["orders"], prev["orders"] if prev else None, money=False)}'
-            f'<br>人工 {_delta(agg["labor_cost"], prev["labor_cost"] if prev else None, invert=True)}'
-            f'<br>工时 {_delta(agg["total_hours"], prev["total_hours"] if prev else None, money=False, invert=True, hours=True)}')
+        def sub_delta(cur, prev, **kw):
+            return (f'<div class="sub">'
+                    f'{_delta(cur, prev, **kw)}</div>')
+        pv = prev or {}
         cls = ' class="total"' if total else ""
         first = label if total else store_title(code, label)
         return (f'<tr{cls}><td>{first}</td>'
-                f'<td>{_money(agg["net_sales"])}</td>'
-                f'<td>{agg["orders"]:,.0f}</td>'
+                f'<td>{_money(agg["net_sales"])}'
+                f'{sub_delta(agg["net_sales"], pv.get("net_sales"))}</td>'
+                f'<td>{agg["orders"]:,.0f}'
+                f'{sub_delta(agg["orders"], pv.get("orders"), money=False)}</td>'
                 f'<td>{lark_cell}{lark_sub}</td>'
                 f'<td>{_money(agg["cash"])}</td>'
                 f'<td>{_money(agg["cash_tips"])}{tips_sub}</td>'
-                f'<td>{_money(agg["labor_cost"])}</td>'
-                f'<td>{agg["total_hours"]:,.1f}h</td>'
-                f'<td class="cmp">{cmp_html}</td></tr>')
+                f'<td>{_money(agg["labor_cost"])}'
+                f'{sub_delta(agg["labor_cost"], pv.get("labor_cost"), invert=True)}</td>'
+                f'<td>{agg["total_hours"]:,.1f}h'
+                f'{sub_delta(agg["total_hours"], pv.get("total_hours"), money=False, invert=True, hours=True)}</td>'
+                f'</tr>')
 
     rows = "".join(week_row_html(code, label, cur_week.get(code),
                                  prev_week.get(code))
@@ -1564,11 +1562,13 @@ def share_page():
         rows += week_row_html("ALL", "三店合计", tot, prev_tot, total=True)
     parts.append(
         f'<div class="card"><h2>周汇总（{monday.isoformat()} 起，'
-        f'已计 {len(week_days)} 天）</h2><div class="tblwrap">'
+        f'已计 {len(week_days)} 天）</h2>'
+        f'<div class="muted">数字下小字为较上周同期对比</div>'
+        f'<div class="tblwrap">'
         f'<table class="week"><thead><tr><th>门店</th><th>净销售额</th>'
         f'<th>订单</th><th>Lark Cash</th><th>Toast Cash</th>'
         f'<th>Cash Tips</th><th>人工</th>'
-        f'<th>工时</th><th class="cmp">同期对比</th></tr></thead>'
+        f'<th>工时</th></tr></thead>'
         f'<tbody>{rows}</tbody></table></div></div>')
 
     # 本周面点 MP+CU (Mon to selected day), 三页签: 汇总/MP/CU,
@@ -1693,18 +1693,10 @@ def share_page():
         'document.getElementById("mdtab-"+x).className='
         'x===t?"on":"";});}</script></div>')
 
-    # 面点按星期几: 近 7 个完整周每天 MP+CU 颗数按星期几平均,
-    # 口径同汇总 (CU 只水饺类, 港式只 MP). 拉取失败或合计 0 颗
-    # 的日子跳过, 实际样本周数随标题标注. 全部 + 每产品可切换,
-    # 最高天高亮.
+    # 面点按星期几逐周实际 (不要平均): 上一周/下一周/周选择器,
+    # 默认最近完整周; 本周至今未到天显示 —. 全部 + 每产品切换,
+    # 最高天高亮. 口径 MP+CU 汇总 (CU 只水饺类, 港式只 MP).
     _WD = ("周一", "周二", "周三", "周四", "周五", "周六", "周日")
-    if md_hist_data:
-        wd_series = [(label, values) for label, values
-                     in md_hist_data["weekday"]["series"]]
-        wd_cnt = md_hist_data["weekday"]["cnt"]
-    else:
-        wd_series = None
-        wd_cnt = [0] * 7
 
     def wd_chart(values):
         vals = [v for v in values if v is not None]
@@ -1713,7 +1705,12 @@ def share_page():
         top = max(vals)
         cols = ""
         for i, v in enumerate(values):
-            hot = v is not None and v == top
+            if v is None:
+                cols += (f'<div class="wdcol"><div class="wdval">—</div>'
+                         f'<div class="wdbar" style="height:2%"></div>'
+                         f'<div class="wdlab">{_WD[i]}</div></div>')
+                continue
+            hot = v == top
             h = max(2.0, v / top * 78) if v else 2.0
             cols += (
                 f'<div class="wdcol">'
@@ -1722,26 +1719,94 @@ def share_page():
                 f'<div class="wdbar{" hot" if hot else ""}" '
                 f'style="height:{h:.0f}%"></div>'
                 f'<div class="wdlab{" hot" if hot else ""}">'
-                f'{_WD[i]}</div></div>') if v is not None else (
-                f'<div class="wdcol"><div class="wdval">—</div>'
-                f'<div class="wdbar" style="height:2%"></div>'
-                f'<div class="wdlab">{_WD[i]}</div></div>')
+                f'{_WD[i]}</div></div>')
         best = "、".join(_WD[i] for i, v in enumerate(values)
                           if v is not None and v == top)
         return (f'<div class="wdchart">{cols}</div>'
-                f'<div class="muted">最高：{best}，日均 {top:,.0f} 颗</div>')
+                f'<div class="muted">最高：{best}，{top:,.0f} 颗</div>')
 
-    wd_weeks = max(wd_cnt) if wd_cnt else 0
-    wd_min = min(wd_cnt) if wd_cnt else 0
-    wd_note = (f"近{wd_weeks}周完整周 · MP+CU 汇总口径"
-               f"（CU 只水饺类，港式只 MP）· 每天平均颗数")
-    if wd_min != wd_weeks:
-        wd_note += f" · 各星期几样本 {wd_min}–{wd_weeks} 天"
-    if wd_series is None:
+    if not md_hist_data or "weeks" not in md_hist_data:
         parts.append(
             '<div class="card"><h2>面点按星期几销量</h2>'
-            '<div class="muted">近7周数据计算中…稍后刷新查看</div></div>')
+            '<div class="muted">过往周数据计算中…稍后刷新查看</div></div>')
         return _share_page("".join(parts))
+
+    # 本周至今逐日实际 (已预取缓存), 未到天 None.
+    cur_series = []
+    for name in (None,) + _ALL_PRODUCTS:
+        vals = []
+        for i in range(7):
+            d = monday + _timedelta(days=i)
+            if d > day:
+                vals.append(None)
+                continue
+            total = 0.0
+            ok = True
+            for code in ("MP", "CU"):
+                pieces = _miandian_day_pieces(code, d)
+                if pieces is None:
+                    ok = False
+                    break
+                total += (sum(pieces.values()) if name is None
+                          else pieces[name])
+            vals.append(total if ok else None)
+        cur_series.append(("全部" if name is None else name, vals))
+    wd_weeks = list(md_hist_data["weeks"]) + [
+        {"monday": monday.isoformat(), "series": cur_series}]
+    default_wk = len(wd_weeks) - 2  # 最近完整周
+    prod_labels = [label for label, _v in wd_weeks[0]["series"]]
+
+    def wk_label(wk, idx):
+        mon = _date.fromisoformat(wk["monday"])
+        sun = mon + _timedelta(days=6)
+        tag = ("本周" if idx == len(wd_weeks) - 1 else
+               "上周" if idx == len(wd_weeks) - 2 else "")
+        return f"{tag} {_md(mon)}–{_md(sun)}".strip()
+
+    wk_opts = "".join(
+        f'<option value="{i}"{" selected" if i == default_wk else ""}>'
+        f'{wk_label(wk, i)}</option>'
+        for i, wk in enumerate(wd_weeks))
+    wd_btns = "".join(
+        f'<button type="button" id="wdtab-{i}"'
+        f'{" class=\"on\"" if i == 0 else ""}'
+        f' onclick="wdProd({i})">{label}</button>'
+        for i, label in enumerate(prod_labels))
+    wd_panes = "".join(
+        f'<div id="wdpane-{w}-{pi}" style="display:none">'
+        f'{wd_chart(values)}</div>'
+        for w, wk in enumerate(wd_weeks)
+        for pi, (_label, values) in enumerate(wk["series"]))
+    parts.append(
+        '<div class="card"><h2>面点按星期几销量</h2>'
+        '<div class="muted">逐周实际每天颗数 · MP+CU 汇总口径'
+        '（CU 只水饺类，港式只 MP）</div>'
+        '<div class="wdbtns" style="align-items:center">'
+        '<button type="button" id="wdprev" onclick="wdStep(-1)">'
+        '← 上一周</button>'
+        f'<select id="wdsel" onchange="wdWeek(+this.value)" '
+        f'style="font-size:14px;padding:6px 10px;border-radius:999px;'
+        f'border:1px solid #e0e2e8;background:#f3f3f5">{wk_opts}</select>'
+        '<button type="button" id="wdnext" onclick="wdStep(1)">'
+        '下一周 →</button></div>'
+        f'<div class="wdbtns">{wd_btns}</div>{wd_panes}'
+        '<script>var wdW=' + str(default_wk) + ',wdP=0,wdN='
+        + str(len(wd_weeks)) + ',wdM=' + str(len(prod_labels)) + ';'
+        'function wdRender(){for(var w=0;w<wdN;w++)for(var p=0;p<wdM;p++)'
+        'document.getElementById("wdpane-"+w+"-"+p).style.display='
+        '(w===wdW&&p===wdP)?"":"none";'
+        'document.getElementById("wdsel").value=wdW;'
+        'document.getElementById("wdprev").disabled=wdW<=0;'
+        'document.getElementById("wdnext").disabled=wdW>=wdN-1;'
+        'for(var p=0;p<wdM;p++)document.getElementById("wdtab-"+p)'
+        '.className=p===wdP?"on":"";}'
+        'function wdWeek(w){wdW=w;wdRender();}'
+        'function wdStep(d){wdW=Math.min(wdN-1,Math.max(0,wdW+d));'
+        'wdRender();}'
+        'function wdProd(p){wdP=p;wdRender();}'
+        'wdRender();</script></div>')
+
+    return _share_page("".join(parts))
     wd_btns = "".join(
         f'<button type="button" id="wdtab-{i}"'
         f'{" class=\"on\"" if i == 0 else ""}'
