@@ -955,6 +955,8 @@ def _miandian_totals(items_by_name):
 # 口径: CU 只水饺类, 汇总港式只 MP.
 _MD_HIST_FILE = "/tmp/mian_md_hist.json"
 _MD_HIST_LOCK = "/tmp/mian_md_hist.lock"
+_MD_DAYS_FILE = "/tmp/mian_md_days.json"
+_MD_HIST_DIAG = {}
 _HK_PRODUCTS = ("虾饺", "烧麦", "叉烧包")
 
 
@@ -962,6 +964,9 @@ def _miandian_day_pieces(code, day):
     """{product: pieces} for one day, or None on fetch failure."""
     summary = _store_day(code, day, full=False)
     if "status" in summary:
+        key = str(summary.get("http") or summary.get("detail")
+                  or summary["status"])
+        _MD_HIST_DIAG[key] = _MD_HIST_DIAG.get(key, 0) + 1
         return None
     pieces = {name: 0.0 for name, _e, _k, _p in _MIANDIAN}
     for name, vals in _miandian_totals(
@@ -974,13 +979,45 @@ def _miandian_day_pieces(code, day):
 
 def _compute_md_hist(monday):
     from concurrent.futures import ThreadPoolExecutor
+    _MD_HIST_DIAG.clear()
     hist_weeks = [[monday - _timedelta(days=7 * w - i) for i in range(7)]
                   for w in range(1, 8)]
     jobs = [(code, d) for code in ("MP", "CU")
             for wk in hist_weeks for d in wk]
-    with ThreadPoolExecutor(max_workers=8) as pool:
-        results = list(pool.map(
-            lambda j: _miandian_day_pieces(j[0], j[1]), jobs))
+    # Per-day pieces file cache: historical days are immutable, so
+    # retries only refetch the days that failed last time.
+    try:
+        with open(_MD_DAYS_FILE) as fh:
+            day_cache = json.load(fh)
+    except (OSError, ValueError):
+        day_cache = {}
+    results = [day_cache.get(f"{code}|{d.isoformat()}")
+               for code, d in jobs]
+
+    def fetch(idxs, workers):
+        with ThreadPoolExecutor(max_workers=workers) as pool:
+            fetched = list(pool.map(
+                lambda i: _miandian_day_pieces(jobs[i][0], jobs[i][1]),
+                idxs))
+        for i, pieces in zip(idxs, fetched):
+            if pieces is not None:
+                results[i] = pieces
+                day_cache[f"{jobs[i][0]}|{jobs[i][1].isoformat()}"] = pieces
+
+    missing = [i for i, r in enumerate(results) if r is None]
+    if missing:
+        fetch(missing, 8)
+    missing = [i for i, r in enumerate(results) if r is None]
+    if missing:  # one slower retry pass for transient failures
+        _time.sleep(20)
+        fetch(missing, 4)
+    try:
+        tmp = _MD_DAYS_FILE + ".tmp"
+        with open(tmp, "w") as fh:
+            json.dump(day_cache, fh)
+        os.replace(tmp, _MD_DAYS_FILE)
+    except OSError:
+        pass
     per_day = {"MP": results[:49], "CU": results[49:]}
     all_products = tuple(n for n, _e, _k, _p in _MIANDIAN)
     dumpling = tuple(n for n in all_products if n not in _HK_PRODUCTS)
@@ -1063,7 +1100,13 @@ def _md_hist_refresh_async(monday):
             # rate limit after repeated bursts): do not cache it as
             # real 无数据 for 6h. Mark failed, retry after cooldown.
             if not any(info["weeks"] for info in data["tabs"].values()):
-                data = {"failed": True}
+                data = {"failed": True, "diag": dict(_MD_HIST_DIAG)}
+            elif min(info["weeks"]
+                     for info in data["tabs"].values()) < 7:
+                # Partial (some weeks failed): serve it, but keep
+                # retrying the missing days after cooldown.
+                data["partial"] = True
+                data["diag"] = dict(_MD_HIST_DIAG)
             tmp = _MD_HIST_FILE + ".tmp"
             with open(tmp, "w") as fh:
                 json.dump({"monday": monday.isoformat(),
@@ -1092,9 +1135,12 @@ def _md_hist_cached(monday):
         if cached["data"].get("failed"):
             if age >= 600:  # cooldown over: retry in background
                 _md_hist_refresh_async(monday)
-            return None
+            return {"failed": True,
+                    "diag": cached["data"].get("diag") or {}}
         if age >= 6 * 3600 or "weeks" not in cached["data"]:
             _md_hist_refresh_async(monday)  # stale/old format: refresh
+        elif cached["data"].get("partial") and age >= 600:
+            _md_hist_refresh_async(monday)  # fill missing weeks
         return cached["data"]
     _md_hist_refresh_async(monday)
     return None
@@ -1606,6 +1652,12 @@ def share_page():
 
     # 近7周周均 + 按星期几走后台计算 + 文件缓存 (_md_hist_cached).
     md_hist_data = _md_hist_cached(monday)
+    md_hist_diag = ""
+    if md_hist_data and md_hist_data.get("failed"):
+        if md_hist_data.get("diag"):
+            md_hist_diag = "（拉取失败 " + "、".join(
+                f"{k}×{v}" for k, v in md_hist_data["diag"].items()) + "）"
+        md_hist_data = None
     if md_hist_data:
         md_avgs = {tab: (info.get("avg"), info.get("weeks", 0))
                    for tab, info in md_hist_data["tabs"].items()}
@@ -1654,7 +1706,8 @@ def share_page():
         avg_tot = (sum(avg.values())
                    if isinstance(avg, dict) and avg else None)
         if avg == "pending":
-            avg_label = '<div class="muted">近7周周均 计算中…</div>'
+            avg_label = ('<div class="muted">近7周周均 计算中…'
+                         f'{md_hist_diag}</div>')
         elif avg:
             avg_label = (f'<div class="muted">近{avg_weeks}周周均 '
                          f'{avg_tot:,.0f}颗/周</div>')
