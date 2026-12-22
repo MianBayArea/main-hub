@@ -900,7 +900,11 @@ def _store_day(code, day, full=False):
         return {"status": "not_configured"}
     key = (code, day.strftime("%Y%m%d"), full)
     hit = _share_cache.get(key)
-    if hit and _time.time() - hit[0] < _SHARE_CACHE_TTL:
+    # Historical orders-only days (面点周均的过往完整周) cache 6h;
+    # everything else keeps the 5-minute TTL.
+    ttl = (_SHARE_CACHE_TTL if full or day >= datetime.now(PT).date()
+           else 6 * 3600)
+    if hit and _time.time() - hit[0] < ttl:
         return hit[1]
     try:
         summary = (store_summary(code, guid, key[1]) if full
@@ -1131,6 +1135,11 @@ def share_page():
     prev_day = day - _timedelta(days=7)
     jobs = {(code, d, True) for code in _STORE_LABELS
             for d in week_days + prev_days + [prev_day]}
+    # 面点周均: 本周前 7 个完整周 (8 周窗口不含本周), MP/CU 只拉订单.
+    hist_weeks = [[monday - _timedelta(days=7 * w - i) for i in range(7)]
+                  for w in range(1, 8)]
+    jobs |= {(code, d, False) for code in ("MP", "CU")
+             for wk in hist_weeks for d in wk}
     with ThreadPoolExecutor(max_workers=12) as pool:
         list(pool.map(lambda j: _store_day(j[0], j[1], full=j[2]), jobs))
 
@@ -1401,12 +1410,12 @@ def share_page():
     _HK = ("虾饺", "烧麦", "叉烧包")
     _DUMPLING = tuple(n for n, _e, _k, _p in _MIANDIAN if n not in _HK)
 
-    def miandian_week(code, days):
+    def miandian_week(code, days, full=True):
         md = {name: {"portions": 0.0, "pieces": 0.0, "amount": 0.0}
               for name, _e, _k, _p in _MIANDIAN}
         ok = True
         for d in days:
-            s = _store_day(code, d, full=True)
+            s = _store_day(code, d, full=full)
             if "status" in s:
                 ok = False
                 continue
@@ -1427,13 +1436,34 @@ def share_page():
     md_cur = {c: miandian_week(c, week_days) for c in ("MP", "CU")}
     md_prev = {c: miandian_week(c, prev_days) for c in ("MP", "CU")}
     _ALL_PRODUCTS = tuple(n for n, _e, _k, _p in _MIANDIAN)
+
+    # 近7周周均: 本周前 7 个完整周逐周算, 无数据周 (拉取失败或
+    # 合计 0 颗) 跳过, 实际计入周数随总计标注. 口径同各页签
+    # (CU 只水饺类, 汇总港式只 MP, 因 CU 港式已在源头剔除).
+    md_hist = {c: [miandian_week(c, wk, full=False) for wk in hist_weeks]
+               for c in ("MP", "CU")}
+
+    def md_avg(weeks, products):
+        counted = [w for w in weeks if w is not None
+                   and sum(w[n]["pieces"] for n in products) > 0]
+        if not counted:
+            return None, 0
+        avg = {n: sum(w[n]["pieces"] for w in counted) / len(counted)
+               for n in products}
+        return avg, len(counted)
+
     md_tabs = [("all", "MP+CU 汇总",
                 md_sum(md_cur["MP"], md_cur["CU"]),
-                md_sum(md_prev["MP"], md_prev["CU"]), _ALL_PRODUCTS),
-               ("mp", "MP", md_cur["MP"], md_prev["MP"], _ALL_PRODUCTS),
-               ("cu", "CU", md_cur["CU"], md_prev["CU"], _DUMPLING)]
+                md_sum(md_prev["MP"], md_prev["CU"]), _ALL_PRODUCTS,
+                md_avg([md_sum(a, b) for a, b in
+                        zip(md_hist["MP"], md_hist["CU"])],
+                       _ALL_PRODUCTS)),
+               ("mp", "MP", md_cur["MP"], md_prev["MP"], _ALL_PRODUCTS,
+                md_avg(md_hist["MP"], _ALL_PRODUCTS)),
+               ("cu", "CU", md_cur["CU"], md_prev["CU"], _DUMPLING,
+                md_avg(md_hist["CU"], _DUMPLING))]
 
-    def md_table(cur, prev, products):
+    def md_table(cur, prev, products, avg_info=(None, 0)):
         if cur is None:
             return '<div class="muted">数据暂不可用</div>'
 
@@ -1443,9 +1473,17 @@ def share_page():
             return (f'颗 {_delta(v["pieces"], pv["pieces"], money=False)}'
                     f'<br>金额 {_delta(v["amount"], pv["amount"])}')
 
+        avg, avg_weeks = avg_info
+
+        def avg_cell(name):
+            if not avg:
+                return '<span class="muted">无数据</span>'
+            return f"{avg[name]:,.0f}"
+
         rows = "".join(
             f"<tr><td>{name}</td><td>{v['portions']:,.0f}</td>"
-            f"<td>{v['pieces']:,.0f}</td><td>{_money(v['amount'])}</td>"
+            f"<td>{v['pieces']:,.0f}</td><td>{avg_cell(name)}</td>"
+            f"<td>{_money(v['amount'])}</td>"
             f'<td class="cmp">{cmp_cell(v, prev[name] if prev else None)}'
             f"</td></tr>"
             for name in products
@@ -1454,12 +1492,17 @@ def share_page():
                for k in ("portions", "pieces", "amount")}
         ptot = ({k: sum(prev[n][k] for n in products) for k in tot}
                 if prev else None)
+        avg_tot = sum(avg.values()) if avg else None
+        avg_label = (f'<div class="muted">近{avg_weeks}周周均 '
+                     f'{avg_tot:,.0f}颗/周</div>' if avg else
+                     '<div class="muted">近7周周均 无数据</div>')
         return ('<div class="tblwrap"><table><tr><th>产品</th><th>份数</th>'
-                '<th>颗数</th><th>金额</th>'
+                '<th>颗数</th><th>周均（颗）</th><th>金额</th>'
                 '<th style="text-align:left">上周同期对比</th></tr>'
-                f'{rows}<tr class="total"><td>合计</td>'
+                f'{rows}<tr class="total"><td>合计{avg_label}</td>'
                 f'<td>{tot["portions"]:,.0f}</td>'
                 f'<td>{tot["pieces"]:,.0f}</td>'
+                f'<td>{f"{avg_tot:,.0f}" if avg else "—"}</td>'
                 f'<td>{_money(tot["amount"])}</td>'
                 f'<td class="cmp">{cmp_cell(tot, ptot)}</td></tr>'
                 '</table></div>')
@@ -1468,12 +1511,13 @@ def share_page():
         f'<button type="button" id="mdtab-{tid}"'
         f'{" class=\"on\"" if i == 0 else ""}'
         f' onclick="mdShow(\'{tid}\')">{label}</button>'
-        for i, (tid, label, _c, _p, _pr) in enumerate(md_tabs))
+        for i, (tid, label, _c, _p, _pr, _a) in enumerate(md_tabs))
     tab_panes = "".join(
         f'<div id="mdpane-{tid}"'
         f'{" style=\"display:none\"" if i else ""}>'
-        f'{md_table(cur, prev, products)}</div>'
-        for i, (tid, _label, cur, prev, products) in enumerate(md_tabs))
+        f'{md_table(cur, prev, products, avg)}</div>'
+        for i, (tid, _label, cur, prev, products, avg)
+        in enumerate(md_tabs))
     parts.append(
         f'<div class="card"><h2>本周面点销量'
         f'（{monday.isoformat()} 起）</h2>'
