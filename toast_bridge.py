@@ -1030,6 +1030,15 @@ table.week thead th.cmp{text-align:center;vertical-align:middle}
 background:#f3f3f5;color:#606672;border:1px solid #e0e2e8;border-radius:999px}
 .tabs button.on{background:#35746e;border-color:#35746e;color:#fff}
 td.cmp{text-align:left}
+.cmpblock{margin:10px 0 2px}
+.cmplab{color:#606672;font-size:13px;margin-bottom:4px}
+.cmpgrid{display:grid;grid-template-columns:repeat(2,1fr);gap:4px 16px}
+.cmpgrid.wide{grid-template-columns:repeat(4,1fr)}
+@media(max-width:560px){.cmpgrid.wide{grid-template-columns:repeat(2,1fr)}}
+.cmpitem{display:flex;align-items:baseline;gap:6px;white-space:nowrap}
+.cmpitem .mname{color:#606672;font-size:12px}
+.cmpitem .mdiff{font-weight:700}
+.cmpitem .mpct{color:#9aa0aa;font-size:12px}
 """
 
 
@@ -1119,8 +1128,9 @@ def share_page():
     # Both weeks full: last week also needs labor_cost/total_hours for
     # the 人工/工时同期对比.
     from concurrent.futures import ThreadPoolExecutor
+    prev_day = day - _timedelta(days=7)
     jobs = {(code, d, True) for code in _STORE_LABELS
-            for d in week_days + prev_days}
+            for d in week_days + prev_days + [prev_day]}
     with ThreadPoolExecutor(max_workers=12) as pool:
         list(pool.map(lambda j: _store_day(j[0], j[1], full=j[2]), jobs))
 
@@ -1149,9 +1159,92 @@ def share_page():
         return (f'<div class="grid3">{labs}{vals}'
                 + (subs if any(c[2] for c in cells) else "") + "</div>")
 
+    def _md(d):
+        return f"{d.month}/{d.day}"
+
+    def _range(a, b):
+        return _md(a) if a == b else f"{_md(a)}–{_md(b)}"
+
+    def cmp_item(name, cur, prev, money=True, invert=False, hours=False):
+        # 指标名小字 + 差额加粗 + 百分比小而淡无括号;
+        # 人工/工时 invert: 涨红跌绿.
+        if prev is None or cur is None:
+            return (f'<div class="cmpitem"><span class="mname">{name}</span>'
+                    f'<span class="muted">上周无数据</span></div>')
+        diff = cur - prev
+        pct = (diff / prev * 100) if prev else 0.0
+        good = diff <= 0 if invert else diff >= 0
+        cls = "up" if good else "down"
+        arrow = "▲" if diff >= 0 else "▼"
+        if money:
+            val = _money(abs(diff))
+        elif hours:
+            val = f"{abs(diff):,.1f}h"
+        else:
+            val = f"{abs(diff):,.0f}"
+        sign = "+" if diff >= 0 else "−"
+        return (f'<div class="cmpitem"><span class="mname">{name}</span>'
+                f'<span class="mdiff {cls}">{arrow} {sign}{val}</span>'
+                f'<span class="mpct">{sign}{abs(pct):.1f}%</span></div>')
+
+    def cmp_block(label, cur, prev, wide=False):
+        # cur/prev: agg dicts (net_sales/orders/labor_cost/total_hours)
+        # or None when unavailable.
+        def g(agg, k):
+            return agg.get(k) if agg else None
+        items = (
+            cmp_item("销售额", g(cur, "net_sales"), g(prev, "net_sales"))
+            + cmp_item("订单", g(cur, "orders"), g(prev, "orders"),
+                       money=False)
+            + cmp_item("人工", g(cur, "labor_cost"), g(prev, "labor_cost"),
+                       invert=True)
+            + cmp_item("工时", g(cur, "total_hours"),
+                       g(prev, "total_hours"), money=False,
+                       invert=True, hours=True))
+        grid_cls = "cmpgrid wide" if wide else "cmpgrid"
+        return (f'<div class="cmpblock"><div class="cmplab">{label}</div>'
+                f'<div class="{grid_cls}">{items}</div></div>')
+
+    def day_agg(s):
+        if not s or "status" in s:
+            return None
+        return {"net_sales": s.get("net_sales") or 0,
+                "orders": s.get("orders") or 0,
+                "labor_cost": s.get("labor_cost"),
+                "total_hours": s.get("total_hours")}
+
     def store_title(code, label):
         return (f'<span class="badge b-{code}">{code}</span>'
                 f'<span class="store">{label}</span>')
+
+
+    # 三店合计同期对比 (同日 + 本周), 桌面四列 / 手机两列.
+    def _sum_aggs(aggs):
+        if any(a is None for a in aggs):
+            return None
+        out = {}
+        for k in ("net_sales", "orders", "labor_cost", "total_hours"):
+            vals = [a.get(k) for a in aggs]
+            out[k] = None if any(v is None for v in vals) else sum(vals)
+        return out
+
+    _tot_day = _sum_aggs([day_agg(_store_day(c, day, full=True))
+                           for c in _STORE_LABELS])
+    _tot_prev_day = _sum_aggs(
+        [day_agg(_store_day(c, prev_day, full=True))
+         for c in _STORE_LABELS])
+    _tot_week = _sum_aggs([cur_week.get(c) for c in _STORE_LABELS])
+    _tot_prev_week = _sum_aggs([prev_week.get(c) for c in _STORE_LABELS])
+    if _tot_day or _tot_week:
+        parts.append(
+            '<div class="card">'
+            + cmp_block(f"三店同日 vs {_md(prev_day)}",
+                        _tot_day, _tot_prev_day, wide=True)
+            + cmp_block(
+                f"三店本周 {_range(monday, day)} vs "
+                f"{_range(prev_days[0], prev_days[-1])}",
+                _tot_week, _tot_prev_week, wide=True)
+            + "</div>")
 
     for code, label in _STORE_LABELS.items():
         s = _store_day(code, day, full=True)
@@ -1225,16 +1318,12 @@ def share_page():
                or '<div class="sdetail">无</div>')
             + "</div>")
         cw, pw = cur_week.get(code), prev_week.get(code)
-        week_row = ""
-        if cw:
-            week_row = (
-                f'<div class="row"><span>本周至今较上周同期</span>'
-                f'<span style="text-align:right">'
-                f'销售额 {_delta(cw["net_sales"], pw["net_sales"] if pw else None)}'
-                f' · 订单 {_delta(cw["orders"], pw["orders"] if pw else None, money=False)}'
-                f'<br>人工 {_delta(cw["labor_cost"], pw["labor_cost"] if pw else None, invert=True)}'
-                f' · 工时 {_delta(cw["total_hours"], pw["total_hours"] if pw else None, money=False, invert=True, hours=True)}'
-                f'</span></div>')
+        week_row = (
+            cmp_block(f"同日 vs {_md(prev_day)}", day_agg(s),
+                      day_agg(_store_day(code, prev_day, full=True)))
+            + cmp_block(
+                f"本周 {_range(monday, day)} vs "
+                f"{_range(prev_days[0], prev_days[-1])}", cw, pw))
         parts.append(
             f'<div class="card"><h2>{store_title(code, label)}</h2>'
             + grid([("净销售额", _money(s.get("net_sales")), ""),
