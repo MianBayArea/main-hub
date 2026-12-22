@@ -1043,6 +1043,20 @@ td.cmp{text-align:left}
 .cmpitem .mname{color:#606672;font-size:12px}
 .cmpitem .mdiff{font-weight:700}
 .cmpitem .mpct{color:#9aa0aa;font-size:12px}
+.wdbtns{display:flex;flex-wrap:wrap;gap:6px;margin:10px 0}
+.wdbtns button{width:auto;margin:0;padding:5px 12px;font-size:13px;
+background:#f3f3f5;color:#606672;border:1px solid #e0e2e8;border-radius:999px}
+.wdbtns button.on{background:#35746e;border-color:#35746e;color:#fff}
+.wdchart{display:flex;align-items:flex-end;gap:6px;height:170px;
+padding-top:8px}
+.wdcol{flex:1;display:flex;flex-direction:column;align-items:center;
+justify-content:flex-end;height:100%}
+.wdval{font-size:12px;color:#606672;margin-bottom:4px;white-space:nowrap}
+.wdval.hot{color:#35746e;font-weight:700}
+.wdbar{width:70%;max-width:38px;background:#c9d6d3;border-radius:6px 6px 0 0}
+.wdbar.hot{background:#35746e}
+.wdlab{font-size:13px;color:#606672;margin-top:6px;white-space:nowrap}
+.wdlab.hot{color:#35746e;font-weight:700}
 """
 
 
@@ -1528,5 +1542,94 @@ def share_page():
         'x===t?"":"none";'
         'document.getElementById("mdtab-"+x).className='
         'x===t?"on":"";});}</script></div>')
+
+    # 面点按星期几: 近 7 个完整周每天 MP+CU 颗数按星期几平均,
+    # 口径同汇总 (CU 只水饺类, 港式只 MP). 拉取失败或合计 0 颗
+    # 的日子跳过, 实际样本周数随标题标注. 全部 + 每产品可切换,
+    # 最高天高亮.
+    _WD = ("周一", "周二", "周三", "周四", "周五", "周六", "周日")
+    wd_sum = {n: [0.0] * 7 for n in _ALL_PRODUCTS}
+    wd_cnt = [0] * 7
+    for wk in hist_weeks:
+        for i, d in enumerate(wk):
+            day_pieces = {n: 0.0 for n in _ALL_PRODUCTS}
+            ok = True
+            for c in ("MP", "CU"):
+                s = _store_day(c, d, full=False)
+                if "status" in s:
+                    ok = False
+                    break
+                for name, vals in _miandian_totals(
+                        s.get("items_by_name")).items():
+                    if c == "CU" and name in _HK:
+                        continue
+                    day_pieces[name] += vals["pieces"]
+            if not ok or sum(day_pieces.values()) <= 0:
+                continue
+            wd_cnt[i] += 1
+            for n in _ALL_PRODUCTS:
+                wd_sum[n][i] += day_pieces[n]
+
+    def wd_avg(name):
+        return [(wd_sum[name][i] / wd_cnt[i]) if wd_cnt[i] else None
+                for i in range(7)]
+
+    wd_series = [("全部", [sum(x for x in (wd_avg(n)[i]
+                                            for n in _ALL_PRODUCTS)
+                                 if x is not None) if wd_cnt[i] else None
+                            for i in range(7)])]
+    wd_series += [(n, wd_avg(n)) for n in _ALL_PRODUCTS]
+
+    def wd_chart(values):
+        vals = [v for v in values if v is not None]
+        if not vals or max(vals) <= 0:
+            return '<div class="muted">无数据</div>'
+        top = max(vals)
+        cols = ""
+        for i, v in enumerate(values):
+            hot = v is not None and v == top
+            h = max(2.0, v / top * 78) if v else 2.0
+            cols += (
+                f'<div class="wdcol">'
+                f'<div class="wdval{" hot" if hot else ""}">'
+                f'{v:,.0f}</div>'
+                f'<div class="wdbar{" hot" if hot else ""}" '
+                f'style="height:{h:.0f}%"></div>'
+                f'<div class="wdlab{" hot" if hot else ""}">'
+                f'{_WD[i]}</div></div>') if v is not None else (
+                f'<div class="wdcol"><div class="wdval">—</div>'
+                f'<div class="wdbar" style="height:2%"></div>'
+                f'<div class="wdlab">{_WD[i]}</div></div>')
+        best = "、".join(_WD[i] for i, v in enumerate(values)
+                          if v is not None and v == top)
+        return (f'<div class="wdchart">{cols}</div>'
+                f'<div class="muted">最高：{best}，日均 {top:,.0f} 颗</div>')
+
+    wd_weeks = max(wd_cnt) if wd_cnt else 0
+    wd_min = min(wd_cnt) if wd_cnt else 0
+    wd_note = (f"近{wd_weeks}周完整周 · MP+CU 汇总口径"
+               f"（CU 只水饺类，港式只 MP）· 每天平均颗数")
+    if wd_min != wd_weeks:
+        wd_note += f" · 各星期几样本 {wd_min}–{wd_weeks} 天"
+    wd_btns = "".join(
+        f'<button type="button" id="wdtab-{i}"'
+        f'{" class=\"on\"" if i == 0 else ""}'
+        f' onclick="wdShow({i})">{label}</button>'
+        for i, (label, _v) in enumerate(wd_series))
+    wd_panes = "".join(
+        f'<div id="wdpane-{i}"'
+        f'{" style=\"display:none\"" if i else ""}>'
+        f'{wd_chart(values)}</div>'
+        for i, (_label, values) in enumerate(wd_series))
+    parts.append(
+        f'<div class="card"><h2>面点按星期几销量</h2>'
+        f'<div class="muted">{wd_note}</div>'
+        f'<div class="wdbtns">{wd_btns}</div>{wd_panes}'
+        '<script>function wdShow(t){'
+        f'for(var i=0;i<{len(wd_series)};i++){{'
+        'document.getElementById("wdpane-"+i).style.display='
+        'i===t?"":"none";'
+        'document.getElementById("wdtab-"+i).className='
+        'i===t?"on":"";}}</script></div>')
 
     return _share_page("".join(parts))
