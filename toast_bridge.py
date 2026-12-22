@@ -978,7 +978,7 @@ def _compute_md_hist(monday):
                   for w in range(1, 8)]
     jobs = [(code, d) for code in ("MP", "CU")
             for wk in hist_weeks for d in wk]
-    with ThreadPoolExecutor(max_workers=12) as pool:
+    with ThreadPoolExecutor(max_workers=8) as pool:
         results = list(pool.map(
             lambda j: _miandian_day_pieces(j[0], j[1]), jobs))
     per_day = {"MP": results[:49], "CU": results[49:]}
@@ -1064,6 +1064,11 @@ def _md_hist_refresh_async(monday):
                 with open(_MD_HIST_LOCK, "w") as fh:
                     fh.write(str(os.getpid()))
             data = _compute_md_hist(monday)
+            # All-empty means the fetch failed wholesale (e.g. Toast
+            # rate limit after repeated bursts): do not cache it as
+            # real 无数据 for 6h. Mark failed, retry after cooldown.
+            if not any(info["weeks"] for info in data["tabs"].values()):
+                data = {"failed": True}
             tmp = _MD_HIST_FILE + ".tmp"
             with open(tmp, "w") as fh:
                 json.dump({"monday": monday.isoformat(),
@@ -1088,7 +1093,12 @@ def _md_hist_cached(monday):
     except (OSError, ValueError):
         cached = None
     if cached and cached.get("monday") == monday.isoformat():
-        if _time.time() - cached.get("at", 0) >= 6 * 3600:
+        age = _time.time() - cached.get("at", 0)
+        if cached["data"].get("failed"):
+            if age >= 600:  # cooldown over: retry in background
+                _md_hist_refresh_async(monday)
+            return None
+        if age >= 6 * 3600:
             _md_hist_refresh_async(monday)  # stale: serve + refresh
         return cached["data"]
     _md_hist_refresh_async(monday)
