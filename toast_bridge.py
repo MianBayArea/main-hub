@@ -268,7 +268,8 @@ def aggregate_labor(entries, now=None, names=None):
             continue
         emp = (e.get("employeeReference") or {}).get("guid") or "unknown"
         p = people.setdefault(emp, {"hours": 0.0, "punches": 0,
-                                    "open_since": None, "zero_hour": 0,
+                                    "open_since": None, "open_hours": 0.0,
+                                    "zero_hour": 0,
                                     "missing_in": 0, "missing_out": 0,
                                     "segments": []})  # (start, hours, wage)
         p["punches"] += 1
@@ -288,6 +289,13 @@ def aggregate_labor(entries, now=None, names=None):
             p["open_since"] = start
             p["missing_out"] += 1
             open_hrs = max((now - start).total_seconds() / 3600, 0)
+            for b in e.get("breaks") or []:
+                if not b.get("paid"):
+                    bs, be = _parse_dt(b.get("inDate")), _parse_dt(b.get("outDate"))
+                    if bs and be:
+                        open_hrs -= (be - bs).total_seconds() / 3600
+            open_hrs = max(open_hrs, 0)
+            p["open_hours"] = open_hrs
             p["hours"] += open_hrs
             p["segments"].append((start, open_hrs, e.get("hourlyWage")))
         elif end:
@@ -296,8 +304,12 @@ def aggregate_labor(entries, now=None, names=None):
            "hours": round(p["hours"], 2),
            "ot_hours": round(p["hours"] - 8, 2)}
           for g, p in people.items() if p["hours"] > 8]
+    # segment_hours = this single open punch only (超6小时口径);
+    # total_hours / hours_so_far = whole-day combined (OT口径).
     open_punches = [{"employee_guid": g, "name": names.get(g),
                      "clocked_in_pt": p["open_since"].astimezone(PT).isoformat(),
+                     "segment_hours": round(p["open_hours"], 2),
+                     "total_hours": round(p["hours"], 2),
                      "hours_so_far": round(p["hours"], 2)}
                     for g, p in people.items() if p["open_since"]]
     missed = [{"employee_guid": g, "name": names.get(g),
@@ -466,9 +478,12 @@ def toast_closing_push():
                     return round(float(v), 2) if v is not None else None
                 except (TypeError, ValueError):
                     return None
+            filer = (r.get("filer") or r.get("filled_by")
+                     or r.get("name"))
             _closing_data[(store, day)] = {
                 "lark_cash": _num(r.get("lark_cash")),
-                "cash_tips": _num(r.get("cash_tips"))}
+                "cash_tips": _num(r.get("cash_tips")),
+                "filer": str(filer).strip() if filer else None}
             saved += 1
         _closing_save()
     return jsonify({"ok": True, "saved": saved})
@@ -621,26 +636,13 @@ _CLOSING_TABLES = {
 }
 
 
-@toast_bp.route("/api/lark/closing")
-def lark_closing():
-    if not _bridge_authed():
-        return jsonify({"error": "unauthorized"}), 401
-    try:
-        days = max(1, min(60, int(request.args.get("days", 14))))
-    except ValueError:
-        days = 14
+def _fetch_lark_closing(days=14):
+    """Return (records, errors, cutoff); raises on table-list failure."""
     from datetime import timedelta
     cutoff = (datetime.now(PT).date()
               - timedelta(days=days - 1)).isoformat()
-    try:
-        tables = {t.get("name"): t.get("table_id")
-                  for t in _lark_tables(CLOSING_APP_TOKEN)}
-    except _LarkError as exc:
-        return jsonify({"ok": False, "error": str(exc),
-                        "code": exc.code}), 502
-    except Exception as exc:
-        return jsonify({"ok": False,
-                        "error": type(exc).__name__}), 502
+    tables = {t.get("name"): t.get("table_id")
+              for t in _lark_tables(CLOSING_APP_TOKEN)}
     records, errors = [], {}
     for name, (store, cash_f, tips_f, filer_f, type_filter) \
             in _CLOSING_TABLES.items():
@@ -708,6 +710,54 @@ def lark_closing():
                              f"fields={sample_fields})")
         records.extend(by_date[d] for d in sorted(by_date))
     records.sort(key=lambda r: (r["date"], r["store"]))
+    return records, errors, cutoff
+
+
+_closing_refresh_at = [0.0]
+
+
+def _refresh_closing_from_lark():
+    """Best-effort: share page pulls Lark closing itself (5-min cache)
+    so filer/Lark Cash stay fresh even between Dashboard pushes.
+    Never overwrites a pushed value with None."""
+    if _time.time() - _closing_refresh_at[0] < 300:
+        return
+    _closing_refresh_at[0] = _time.time()
+    try:
+        records, _errors, _cutoff = _fetch_lark_closing(14)
+    except Exception:
+        return
+    with _closing_lock:
+        for r in records:
+            key = (r["store"], r["date"])
+            cur = _closing_data.get(key) or {}
+            _closing_data[key] = {
+                "lark_cash": (r.get("lark_cash")
+                              if r.get("lark_cash") is not None
+                              else cur.get("lark_cash")),
+                "cash_tips": (r.get("cash_tips")
+                              if r.get("cash_tips") is not None
+                              else cur.get("cash_tips")),
+                "filer": r.get("filer") or cur.get("filer")}
+        _closing_save()
+
+
+@toast_bp.route("/api/lark/closing")
+def lark_closing():
+    if not _bridge_authed():
+        return jsonify({"error": "unauthorized"}), 401
+    try:
+        days = max(1, min(60, int(request.args.get("days", 14))))
+    except ValueError:
+        days = 14
+    try:
+        records, errors, cutoff = _fetch_lark_closing(days)
+    except _LarkError as exc:
+        return jsonify({"ok": False, "error": str(exc),
+                        "code": exc.code}), 502
+    except Exception as exc:
+        return jsonify({"ok": False,
+                        "error": type(exc).__name__}), 502
     return jsonify({"ok": not errors, "days": days, "cutoff": cutoff,
                     "records": records, "errors": errors})
 
@@ -947,13 +997,25 @@ background:#ca3a31;color:#fff;font-weight:700;cursor:pointer}
 .compare .lab{color:#606672;font-size:13px}
 .compare .val{font-size:17px;font-weight:700}
 .warn{color:#b45309}.bad{color:#ca3a31}
+.stillbox{background:#f3f3f5;border:1px solid #ececf0;border-radius:12px;
+padding:10px 12px;margin:10px 0}
+.stillbox.warnbox{background:#fdf0e2;border-color:#f3d9bd}
+.stillbox .stitle{color:#606672;font-size:13px;margin-bottom:4px}
+.stillbox.warnbox .stitle{color:#9a5a1e}
+.stillbox .sperson{padding:3px 0}
+.stillbox .sname{font-weight:700}
+.stillbox .sdetail{color:#606672;font-size:13px}
+.pill{display:inline-block;font-size:12px;font-weight:700;color:#fff;
+background:#d97706;border-radius:999px;padding:0 8px;margin-left:6px;
+vertical-align:1px}
+.compare .ctitle{display:flex;justify-content:space-between;gap:12px}
 .badge{display:inline-block;color:#fff;font-size:12px;font-weight:700;
 padding:2px 9px;border-radius:999px;vertical-align:2px;margin-right:8px}
 .b-MP{background:#35746e}.b-CU{background:#a85923}.b-BV{background:#7859bc}
 .card h2 .store{color:#16181d}
 .nav a.refresh{background:#ca3a31;border-color:#ca3a31;color:#fff;font-weight:700}
 .tblwrap{overflow-x:auto}
-table.week{width:100%;min-width:640px;border-collapse:collapse}
+table.week{width:100%;min-width:720px;border-collapse:collapse}
 table.week th,table.week td{padding:7px 8px;text-align:right;white-space:nowrap}
 table.week th:first-child,table.week td:first-child{text-align:left;position:sticky;left:0;background:#fff}
 table.week tbody tr:nth-child(even) td{background:#f6f6f7}
@@ -1014,6 +1076,7 @@ def share_page():
         day = today
     if day > today:
         day = today
+    _refresh_closing_from_lark()
     monday = day - _timedelta(days=day.weekday())
     week_days = [monday + _timedelta(days=i)
                  for i in range((day - monday).days + 1)]
@@ -1024,7 +1087,8 @@ def share_page():
         for code in _STORE_LABELS:
             agg = {"net_sales": 0.0, "orders": 0.0, "cash": 0.0,
                    "labor_cost": 0.0, "total_hours": 0.0,
-                   "cash_tips": 0.0, "tips_days": 0}
+                   "cash_tips": 0.0, "tips_days": 0,
+                   "lark_cash": 0.0, "lark_days": 0}
             ok = True
             for d in days:
                 s = _store_day(code, d, full=full or d == day)
@@ -1041,6 +1105,9 @@ def share_page():
                 if closing and closing.get("cash_tips") is not None:
                     agg["cash_tips"] += closing["cash_tips"]
                     agg["tips_days"] += 1
+                if closing and closing.get("lark_cash") is not None:
+                    agg["lark_cash"] += closing["lark_cash"]
+                    agg["lark_days"] += 1
             per_store[code] = agg if ok else None
         return per_store
 
@@ -1107,20 +1174,53 @@ def share_page():
                      else '<span class="muted">未填</span>')
         labor = s.get("labor_cost")
         labor_html = _money(labor) if labor is not None else "待更新"
-        # 仍在打卡: still clocked in + missed punches merged (Dashboard 口径)
-        still = []
+        # 仍在打卡 (Dashboard 口径): 人数在标题后, 一人一行;
+        # 超6小时只看单次打卡 segment_hours, OT 看全天 total_hours>8;
+        # 任一命中整块橙色警告, 否则灰色.
+        still_lines, still_warn = [], False
         for o in s.get("still_clocked_in") or []:
             name = _html.escape(o.get("name") or "未知")
-            hrs = o.get("hours_so_far") or 0
-            warn = ' <span class="warn">⚠超6小时</span>' if hrs > 6 else ""
-            still.append(f"{name}（已上班 {hrs} 小时{warn}）")
+            seg = o.get("segment_hours")
+            if seg is None:  # old cached payload fallback
+                seg = o.get("hours_so_far") or 0
+            tot = o.get("total_hours")
+            if tot is None:
+                tot = o.get("hours_so_far") or 0
+            since = ""
+            try:
+                since = datetime.fromisoformat(
+                    o.get("clocked_in_pt") or "").strftime("%H:%M")
+            except ValueError:
+                since = ""
+            pills = ""
+            if seg > 6:
+                pills += '<span class="pill">超6小时</span>'
+                still_warn = True
+            if tot > 8:
+                pills += '<span class="pill">OT</span>'
+                still_warn = True
+            detail = " · ".join(x for x in (
+                f"{since} 上班" if since else "",
+                f"已连续 {seg:.1f} 小时",
+                f"全天 {tot:.1f} 小时") if x)
+            still_lines.append(
+                f'<div class="sperson"><span class="sname">{name}</span>'
+                f'{pills}<br><span class="sdetail">{detail}</span></div>')
         still_names = {o.get("name") for o in s.get("still_clocked_in") or []}
         for m in s.get("missed_punches") or []:
             if m.get("detail") == "忘打下班卡" and m.get("name") in still_names:
                 continue
-            still.append(f"{_html.escape(m.get('name') or '未知')}"
-                         f"（{_html.escape(m.get('detail') or '')}）")
-        still_txt = "、".join(still) or "无"
+            still_lines.append(
+                f'<div class="sperson"><span class="sname">'
+                f'{_html.escape(m.get("name") or "未知")}</span><br>'
+                f'<span class="sdetail">'
+                f'{_html.escape(m.get("detail") or "")}</span></div>')
+        still_html = (
+            f'<div class="stillbox{" warnbox" if still_warn else ""}">'
+            f'<div class="stitle">仍在打卡 {len(still_lines)}人</div>'
+            + ("".join(still_lines)
+               or '<div class="sdetail">无</div>')
+            + "</div>")
         cw, pw = cur_week.get(code), prev_week.get(code)
         week_row = ""
         if cw:
@@ -1142,14 +1242,17 @@ def share_page():
                     ("Cash Tips", tips_html, ""),
                     ("当日人工", labor_html,
                      f'总工时 {s.get("total_hours", 0)} 小时')])
-            + f'<div class="compare"><div class="muted">Lark closing 对比'
-              f'　差额 = Lark − Toast</div>'
+            + '<div class="compare"><div class="ctitle">'
+              '<span><b>Cash 对比</b></span>'
+            + (f'<span class="muted">填写：'
+               f'{_html.escape(str(closing.get("filer")))}</span>'
+               if closing.get("filer") else "")
+            + "</div>"
             + grid([("Lark Cash", lark_html, ""),
                     ("Toast Cash", _money(toast_cash), ""),
                     ("差额", diff_html, "")])
             + "</div>"
-            + f'<div class="row"><span>仍在打卡</span>'
-              f'<span>{still_txt}</span></div>'
+            + still_html
             + week_row + "</div>")
 
     # 周汇总 Excel 表格 (铺满, 每店一行 + 三店合计)
@@ -1157,9 +1260,13 @@ def share_page():
         denom = len(week_days) * (len(_STORE_LABELS) if total else 1)
         if not agg:
             return (f'<tr><td>{label}</td>'
-                    f'<td colspan="7" class="muted">数据暂不可用</td></tr>')
+                    f'<td colspan="8" class="muted">数据暂不可用</td></tr>')
         tips_sub = (f'<div class="sub">已填 {agg["tips_days"]}/'
                     f'{denom} 天</div>')
+        lark_sub = (f'<div class="sub">已填 {agg["lark_days"]}/'
+                    f'{denom} 天</div>')
+        lark_cell = (_money(agg["lark_cash"]) if agg["lark_days"]
+                     else '<span class="muted">未填</span>')
         cmp_html = (
             f'销售额 {_delta(agg["net_sales"], prev["net_sales"] if prev else None)}'
             f'<br>订单 {_delta(agg["orders"], prev["orders"] if prev else None, money=False)}'
@@ -1170,6 +1277,7 @@ def share_page():
         return (f'<tr{cls}><td>{first}</td>'
                 f'<td>{_money(agg["net_sales"])}</td>'
                 f'<td>{agg["orders"]:,.0f}</td>'
+                f'<td>{lark_cell}{lark_sub}</td>'
                 f'<td>{_money(agg["cash"])}</td>'
                 f'<td>{_money(agg["cash_tips"])}{tips_sub}</td>'
                 f'<td>{_money(agg["labor_cost"])}</td>'
@@ -1190,7 +1298,8 @@ def share_page():
         f'<div class="card"><h2>周汇总（{monday.isoformat()} 起，'
         f'已计 {len(week_days)} 天）</h2><div class="tblwrap">'
         f'<table class="week"><thead><tr><th>门店</th><th>净销售额</th>'
-        f'<th>订单</th><th>Cash</th><th>Cash Tips</th><th>人工</th>'
+        f'<th>订单</th><th>Lark Cash</th><th>Toast Cash</th>'
+        f'<th>Cash Tips</th><th>人工</th>'
         f'<th>工时</th><th class="cmp">同期对比</th></tr></thead>'
         f'<tbody>{rows}</tbody></table></div></div>')
 
