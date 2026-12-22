@@ -1008,7 +1008,8 @@ padding:10px 12px;margin:10px 0}
 .pill{display:inline-block;font-size:12px;font-weight:700;color:#fff;
 background:#d97706;border-radius:999px;padding:0 8px;margin-left:6px;
 vertical-align:1px}
-.compare .ctitle{display:flex;justify-content:space-between;gap:12px}
+.compare .ctitle{display:flex;gap:6px;align-items:baseline}
+.compare .filer{font-weight:300;color:#606672;font-size:13px}
 .badge{display:inline-block;color:#fff;font-size:12px;font-weight:700;
 padding:2px 9px;border-radius:999px;vertical-align:2px;margin-right:8px}
 .b-MP{background:#35746e}.b-CU{background:#a85923}.b-BV{background:#7859bc}
@@ -1016,12 +1017,14 @@ padding:2px 9px;border-radius:999px;vertical-align:2px;margin-right:8px}
 .nav a.refresh{background:#ca3a31;border-color:#ca3a31;color:#fff;font-weight:700}
 .tblwrap{overflow-x:auto}
 table.week{width:100%;min-width:720px;border-collapse:collapse}
-table.week th,table.week td{padding:7px 8px;text-align:right;white-space:nowrap}
-table.week th:first-child,table.week td:first-child{text-align:left;position:sticky;left:0;background:#fff}
+table.week th,table.week td{padding:7px 8px;text-align:right;white-space:nowrap;vertical-align:middle}
+table.week thead th{text-align:center;vertical-align:middle;white-space:nowrap}
+table.week td:first-child{text-align:left;position:sticky;left:0;background:#fff;white-space:nowrap}
 table.week tbody tr:nth-child(even) td{background:#f6f6f7}
 table.week tbody tr:nth-child(even) td:first-child{background:#f6f6f7}
 table.week tr.total td{border-top:1px solid #e0e2e8;font-weight:700}
-table.week th.cmp,table.week td.cmp{text-align:left}
+table.week td.cmp{text-align:left;vertical-align:middle}
+table.week thead th.cmp{text-align:center;vertical-align:middle}
 .tabs{display:flex;gap:8px;margin:0 0 10px}
 .tabs button{width:auto;margin:0;padding:7px 16px;font-size:14px;
 background:#f3f3f5;color:#606672;border:1px solid #e0e2e8;border-radius:999px}
@@ -1244,8 +1247,8 @@ def share_page():
                      f'总工时 {s.get("total_hours", 0)} 小时')])
             + '<div class="compare"><div class="ctitle">'
               '<span><b>Cash 对比</b></span>'
-            + (f'<span class="muted">填写：'
-               f'{_html.escape(str(closing.get("filer")))}</span>'
+            + (f'<span class="filer">（'
+               f'{_html.escape(str(closing.get("filer")))}）</span>'
                if closing.get("filer") else "")
             + "</div>"
             + grid([("Lark Cash", lark_html, ""),
