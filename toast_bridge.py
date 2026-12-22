@@ -1220,9 +1220,9 @@ padding:2px 9px;border-radius:999px;vertical-align:2px;margin-right:8px}
 .nav a.refresh{background:#ca3a31;border-color:#ca3a31;color:#fff;font-weight:700}
 .tblwrap{overflow-x:auto}
 table.week{width:100%;min-width:720px;border-collapse:collapse}
-table.week th,table.week td{padding:7px 8px;text-align:right;white-space:nowrap;vertical-align:middle}
+table.week th,table.week td{padding:7px 8px;text-align:center;white-space:nowrap;vertical-align:middle}
 table.week thead th{text-align:center;vertical-align:middle;white-space:nowrap}
-table.week td:first-child{text-align:left;position:sticky;left:0;background:#fff;white-space:nowrap}
+table.week td:first-child{text-align:center;position:sticky;left:0;background:#fff;white-space:nowrap}
 table.week tbody tr:nth-child(even) td{background:#f6f6f7}
 table.week tbody tr:nth-child(even) td:first-child{background:#f6f6f7}
 table.week tr.total td{border-top:1px solid #e0e2e8;font-weight:700}
