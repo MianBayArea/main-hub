@@ -947,6 +947,154 @@ def _miandian_totals(items_by_name):
     return totals
 
 
+
+# 面点过往 7 个完整周 (8 周窗口不含本周): 周均 + 按星期几日均.
+# 49 天 x MP/CU 订单拉取太慢, 不能同步算 (冷加载超 worker 超时).
+# 后台线程计算 + 文件缓存跨 worker 共享, 6h 有效; 页面先渲染
+# (计算中占位), 算好后刷新即显示. 无数据周/日跳过并标注样本数.
+# 口径: CU 只水饺类, 汇总港式只 MP.
+_MD_HIST_FILE = "/tmp/mian_md_hist.json"
+_MD_HIST_LOCK = "/tmp/mian_md_hist.lock"
+_HK_PRODUCTS = ("虾饺", "烧麦", "叉烧包")
+
+
+def _miandian_day_pieces(code, day):
+    """{product: pieces} for one day, or None on fetch failure."""
+    summary = _store_day(code, day, full=False)
+    if "status" in summary:
+        return None
+    pieces = {name: 0.0 for name, _e, _k, _p in _MIANDIAN}
+    for name, vals in _miandian_totals(
+            summary.get("items_by_name")).items():
+        if code == "CU" and name in _HK_PRODUCTS:
+            continue
+        pieces[name] += vals["pieces"]
+    return pieces
+
+
+def _compute_md_hist(monday):
+    from concurrent.futures import ThreadPoolExecutor
+    hist_weeks = [[monday - _timedelta(days=7 * w - i) for i in range(7)]
+                  for w in range(1, 8)]
+    jobs = [(code, d) for code in ("MP", "CU")
+            for wk in hist_weeks for d in wk]
+    with ThreadPoolExecutor(max_workers=12) as pool:
+        results = list(pool.map(
+            lambda j: _miandian_day_pieces(j[0], j[1]), jobs))
+    per_day = {"MP": results[:49], "CU": results[49:]}
+    all_products = tuple(n for n, _e, _k, _p in _MIANDIAN)
+    dumpling = tuple(n for n in all_products if n not in _HK_PRODUCTS)
+
+    def week_pieces(code, w):
+        days = per_day[code][w * 7:(w + 1) * 7]
+        if any(d is None for d in days):
+            return None
+        return {n: sum(d[n] for d in days) for n in all_products}
+
+    hist = {c: [week_pieces(c, w) for w in range(7)]
+            for c in ("MP", "CU")}
+
+    def avg_of(weeks, products):
+        counted = [w for w in weeks if w is not None
+                   and sum(w[n] for n in products) > 0]
+        if not counted:
+            return {"avg": None, "weeks": 0}
+        return {"avg": {n: sum(w[n] for w in counted) / len(counted)
+                        for n in products},
+                "weeks": len(counted)}
+
+    combined = [None if a is None or b is None else
+                {n: a[n] + b[n] for n in all_products}
+                for a, b in zip(hist["MP"], hist["CU"])]
+    tabs = {"all": avg_of(combined, all_products),
+            "mp": avg_of(hist["MP"], all_products),
+            "cu": avg_of(hist["CU"], dumpling)}
+
+    # 按星期几: MP+CU 每天合计, 失败或 0 颗的日子跳过.
+    wd_sum = {n: [0.0] * 7 for n in all_products}
+    wd_cnt = [0] * 7
+    for idx in range(49):
+        mp, cu = per_day["MP"][idx], per_day["CU"][idx]
+        if mp is None or cu is None:
+            continue
+        day_pieces = {n: mp[n] + cu[n] for n in all_products}
+        if sum(day_pieces.values()) <= 0:
+            continue
+        i = idx % 7
+        wd_cnt[i] += 1
+        for n in all_products:
+            wd_sum[n][i] += day_pieces[n]
+
+    def wd_avg(name):
+        return [(wd_sum[name][i] / wd_cnt[i]) if wd_cnt[i] else None
+                for i in range(7)]
+
+    series = [("全部", [sum(x for x in (wd_avg(n)[i]
+                                         for n in all_products)
+                             if x is not None) if wd_cnt[i] else None
+                         for i in range(7)])]
+    series += [(n, wd_avg(n)) for n in all_products]
+    return {"tabs": tabs,
+            "weekday": {"series": series, "cnt": wd_cnt}}
+
+
+def _md_hist_refresh_async(monday):
+    import threading
+
+    def run():
+        try:
+            try:
+                fd = os.open(_MD_HIST_LOCK,
+                             os.O_CREAT | os.O_EXCL | os.O_WRONLY)
+                os.write(fd, str(os.getpid()).encode())
+                os.close(fd)
+            except FileExistsError:
+                # Steal the lock if its owner died (deploy) or it is
+                # older than any plausible compute.
+                try:
+                    with open(_MD_HIST_LOCK) as fh:
+                        owner = int(fh.read() or 0)
+                    os.kill(owner, 0)
+                    alive = owner != os.getpid()
+                except (OSError, ValueError):
+                    alive = False
+                if alive and _time.time() - os.path.getmtime(
+                        _MD_HIST_LOCK) < 600:
+                    return
+                with open(_MD_HIST_LOCK, "w") as fh:
+                    fh.write(str(os.getpid()))
+            data = _compute_md_hist(monday)
+            tmp = _MD_HIST_FILE + ".tmp"
+            with open(tmp, "w") as fh:
+                json.dump({"monday": monday.isoformat(),
+                           "at": _time.time(), "data": data}, fh)
+            os.replace(tmp, _MD_HIST_FILE)
+        except Exception:
+            pass
+        finally:
+            try:
+                os.remove(_MD_HIST_LOCK)
+            except OSError:
+                pass
+
+    threading.Thread(target=run, daemon=True).start()
+
+
+def _md_hist_cached(monday):
+    """Computed hist data dict, or None while first compute runs."""
+    try:
+        with open(_MD_HIST_FILE) as fh:
+            cached = json.load(fh)
+    except (OSError, ValueError):
+        cached = None
+    if cached and cached.get("monday") == monday.isoformat():
+        if _time.time() - cached.get("at", 0) >= 6 * 3600:
+            _md_hist_refresh_async(monday)  # stale: serve + refresh
+        return cached["data"]
+    _md_hist_refresh_async(monday)
+    return None
+
+
 def _money(v):
     return f"${float(v or 0):,.2f}"
 
@@ -1149,11 +1297,6 @@ def share_page():
     prev_day = day - _timedelta(days=7)
     jobs = {(code, d, True) for code in _STORE_LABELS
             for d in week_days + prev_days + [prev_day]}
-    # 面点周均: 本周前 7 个完整周 (8 周窗口不含本周), MP/CU 只拉订单.
-    hist_weeks = [[monday - _timedelta(days=7 * w - i) for i in range(7)]
-                  for w in range(1, 8)]
-    jobs |= {(code, d, False) for code in ("MP", "CU")
-             for wk in hist_weeks for d in wk}
     with ThreadPoolExecutor(max_workers=12) as pool:
         list(pool.map(lambda j: _store_day(j[0], j[1], full=j[2]), jobs))
 
@@ -1451,31 +1594,21 @@ def share_page():
     md_prev = {c: miandian_week(c, prev_days) for c in ("MP", "CU")}
     _ALL_PRODUCTS = tuple(n for n, _e, _k, _p in _MIANDIAN)
 
-    # 近7周周均: 本周前 7 个完整周逐周算, 无数据周 (拉取失败或
-    # 合计 0 颗) 跳过, 实际计入周数随总计标注. 口径同各页签
-    # (CU 只水饺类, 汇总港式只 MP, 因 CU 港式已在源头剔除).
-    md_hist = {c: [miandian_week(c, wk, full=False) for wk in hist_weeks]
-               for c in ("MP", "CU")}
-
-    def md_avg(weeks, products):
-        counted = [w for w in weeks if w is not None
-                   and sum(w[n]["pieces"] for n in products) > 0]
-        if not counted:
-            return None, 0
-        avg = {n: sum(w[n]["pieces"] for w in counted) / len(counted)
-               for n in products}
-        return avg, len(counted)
-
+    # 近7周周均 + 按星期几走后台计算 + 文件缓存 (_md_hist_cached).
+    md_hist_data = _md_hist_cached(monday)
+    if md_hist_data:
+        md_avgs = {tab: (info.get("avg"), info.get("weeks", 0))
+                   for tab, info in md_hist_data["tabs"].items()}
+    else:
+        md_avgs = {tab: ("pending", 0) for tab in ("all", "mp", "cu")}
     md_tabs = [("all", "MP+CU 汇总",
                 md_sum(md_cur["MP"], md_cur["CU"]),
                 md_sum(md_prev["MP"], md_prev["CU"]), _ALL_PRODUCTS,
-                md_avg([md_sum(a, b) for a, b in
-                        zip(md_hist["MP"], md_hist["CU"])],
-                       _ALL_PRODUCTS)),
+                md_avgs["all"]),
                ("mp", "MP", md_cur["MP"], md_prev["MP"], _ALL_PRODUCTS,
-                md_avg(md_hist["MP"], _ALL_PRODUCTS)),
+                md_avgs["mp"]),
                ("cu", "CU", md_cur["CU"], md_prev["CU"], _DUMPLING,
-                md_avg(md_hist["CU"], _DUMPLING))]
+                md_avgs["cu"])]
 
     def md_table(cur, prev, products, avg_info=(None, 0)):
         if cur is None:
@@ -1490,6 +1623,8 @@ def share_page():
         avg, avg_weeks = avg_info
 
         def avg_cell(name):
+            if avg == "pending":
+                return '<span class="muted">计算中</span>'
             if not avg:
                 return '<span class="muted">无数据</span>'
             return f"{avg[name]:,.0f}"
@@ -1506,17 +1641,22 @@ def share_page():
                for k in ("portions", "pieces", "amount")}
         ptot = ({k: sum(prev[n][k] for n in products) for k in tot}
                 if prev else None)
-        avg_tot = sum(avg.values()) if avg else None
-        avg_label = (f'<div class="muted">近{avg_weeks}周周均 '
-                     f'{avg_tot:,.0f}颗/周</div>' if avg else
-                     '<div class="muted">近7周周均 无数据</div>')
+        avg_tot = (sum(avg.values())
+                   if isinstance(avg, dict) and avg else None)
+        if avg == "pending":
+            avg_label = '<div class="muted">近7周周均 计算中…</div>'
+        elif avg:
+            avg_label = (f'<div class="muted">近{avg_weeks}周周均 '
+                         f'{avg_tot:,.0f}颗/周</div>')
+        else:
+            avg_label = '<div class="muted">近7周周均 无数据</div>'
         return ('<div class="tblwrap"><table><tr><th>产品</th><th>份数</th>'
                 '<th>颗数</th><th>周均（颗）</th><th>金额</th>'
                 '<th style="text-align:left">上周同期对比</th></tr>'
                 f'{rows}<tr class="total"><td>合计{avg_label}</td>'
                 f'<td>{tot["portions"]:,.0f}</td>'
                 f'<td>{tot["pieces"]:,.0f}</td>'
-                f'<td>{f"{avg_tot:,.0f}" if avg else "—"}</td>'
+                f'<td>{f"{avg_tot:,.0f}" if avg_tot else "—"}</td>'
                 f'<td>{_money(tot["amount"])}</td>'
                 f'<td class="cmp">{cmp_cell(tot, ptot)}</td></tr>'
                 '</table></div>')
@@ -1548,37 +1688,13 @@ def share_page():
     # 的日子跳过, 实际样本周数随标题标注. 全部 + 每产品可切换,
     # 最高天高亮.
     _WD = ("周一", "周二", "周三", "周四", "周五", "周六", "周日")
-    wd_sum = {n: [0.0] * 7 for n in _ALL_PRODUCTS}
-    wd_cnt = [0] * 7
-    for wk in hist_weeks:
-        for i, d in enumerate(wk):
-            day_pieces = {n: 0.0 for n in _ALL_PRODUCTS}
-            ok = True
-            for c in ("MP", "CU"):
-                s = _store_day(c, d, full=False)
-                if "status" in s:
-                    ok = False
-                    break
-                for name, vals in _miandian_totals(
-                        s.get("items_by_name")).items():
-                    if c == "CU" and name in _HK:
-                        continue
-                    day_pieces[name] += vals["pieces"]
-            if not ok or sum(day_pieces.values()) <= 0:
-                continue
-            wd_cnt[i] += 1
-            for n in _ALL_PRODUCTS:
-                wd_sum[n][i] += day_pieces[n]
-
-    def wd_avg(name):
-        return [(wd_sum[name][i] / wd_cnt[i]) if wd_cnt[i] else None
-                for i in range(7)]
-
-    wd_series = [("全部", [sum(x for x in (wd_avg(n)[i]
-                                            for n in _ALL_PRODUCTS)
-                                 if x is not None) if wd_cnt[i] else None
-                            for i in range(7)])]
-    wd_series += [(n, wd_avg(n)) for n in _ALL_PRODUCTS]
+    if md_hist_data:
+        wd_series = [(label, values) for label, values
+                     in md_hist_data["weekday"]["series"]]
+        wd_cnt = md_hist_data["weekday"]["cnt"]
+    else:
+        wd_series = None
+        wd_cnt = [0] * 7
 
     def wd_chart(values):
         vals = [v for v in values if v is not None]
@@ -1611,6 +1727,11 @@ def share_page():
                f"（CU 只水饺类，港式只 MP）· 每天平均颗数")
     if wd_min != wd_weeks:
         wd_note += f" · 各星期几样本 {wd_min}–{wd_weeks} 天"
+    if wd_series is None:
+        parts.append(
+            '<div class="card"><h2>面点按星期几销量</h2>'
+            '<div class="muted">近7周数据计算中…稍后刷新查看</div></div>')
+        return _share_page("".join(parts))
     wd_btns = "".join(
         f'<button type="button" id="wdtab-{i}"'
         f'{" class=\"on\"" if i == 0 else ""}'
