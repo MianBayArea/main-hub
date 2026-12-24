@@ -1279,10 +1279,10 @@ def _delta(cur, prev, money=True, invert=False, hours=False):
 
 
 _SHARE_CSS = """
-*{box-sizing:border-box}body{margin:0;background:#f3f3f5;color:#16181d;
+*{box-sizing:border-box}body{margin:0;background:linear-gradient(180deg,#fdf0ec,#fbe9e4);color:#16181d;
 font:15px/1.5 system-ui,-apple-system,sans-serif}
 .wrap{max-width:720px;margin:0 auto;padding:20px 16px 40px}
-h1{font-size:22px;margin:0 0 2px}h2{font-size:16px;margin:0 0 10px;color:#35746e}
+h1{font-size:22px;margin:0 0 2px;text-align:center}h2{font-size:16px;margin:0 0 10px;color:#35746e}
 .muted{color:#606672;font-size:13px}.card{background:#fff;border:1px solid #e0e2e8;
 border-radius:16px;padding:16px;margin:12px 0;box-shadow:0 1px 3px rgba(22,24,29,.06)}
 .big{font-size:28px;font-weight:700}.row{display:flex;justify-content:space-between;
@@ -1304,11 +1304,11 @@ background:#ca3a31;color:#fff;font-weight:700;cursor:pointer}
 .grid3 .lab{color:#606672;font-size:13px}
 .grid3 .val{font-size:19px;font-weight:700}
 .grid3 .sub{color:#606672;font-size:12px}
-.compare{background:#f3f3f5;border:1px solid #ececf0;border-radius:12px;padding:10px 12px;margin:10px 0}
+.compare{background:#f7f3f2;border:1px solid #ececf0;border-radius:12px;padding:10px 12px;margin:10px 0}
 .compare .lab{color:#606672;font-size:13px}
 .compare .val{font-size:17px;font-weight:700}
 .warn{color:#b45309}.bad{color:#ca3a31}
-.stillbox{background:#f3f3f5;border:1px solid #ececf0;border-radius:12px;
+.stillbox{background:#f7f3f2;border:1px solid #ececf0;border-radius:12px;
 padding:10px 12px;margin:10px 0}
 .stillbox.warnbox{background:#fdf0e2;border-color:#f3d9bd}
 .stillbox .stitle{color:#606672;font-size:13px;margin-bottom:4px}
@@ -1338,7 +1338,7 @@ table.week .sub{color:#606672;font-size:12px;font-weight:400;white-space:nowrap}
 table.week thead th.cmp{text-align:center;vertical-align:middle}
 .tabs{display:flex;gap:8px;margin:0 0 10px}
 .tabs button{width:auto;margin:0;padding:7px 16px;font-size:14px;
-background:#f3f3f5;color:#606672;border:1px solid #e0e2e8;border-radius:999px}
+background:linear-gradient(180deg,#fdf0ec,#fbe9e4);color:#606672;border:1px solid #e0e2e8;border-radius:999px}
 .tabs button.on{background:#35746e;border-color:#35746e;color:#fff}
 td.cmp{text-align:left}
 .cmpblock{margin:10px 0 2px}
@@ -1352,7 +1352,7 @@ td.cmp{text-align:left}
 .cmpitem .mpct{color:#9aa0aa;font-size:12px}
 .wdbtns{display:flex;flex-wrap:wrap;gap:6px;margin:10px 0}
 .wdbtns button{width:auto;margin:0;padding:5px 12px;font-size:13px;
-background:#f3f3f5;color:#606672;border:1px solid #e0e2e8;border-radius:999px}
+background:linear-gradient(180deg,#fdf0ec,#fbe9e4);color:#606672;border:1px solid #e0e2e8;border-radius:999px}
 .wdbtns button.on{background:#35746e;border-color:#35746e;color:#fff}
 .wdchart{display:flex;align-items:flex-end;gap:6px;height:170px;
 padding-top:8px}
@@ -1464,7 +1464,7 @@ def share_page():
     updated = datetime.now(PT).strftime("%m/%d %H:%M")
 
     parts = [f"<h1>MIÀN Dashboard</h1>"
-             f"<div class=\"muted\">{day.isoformat()} · 更新于 {updated} PT"
+             f"<div class=\"muted\" style=\"text-align:center\">{day.isoformat()} · 更新于 {updated} PT"
              f"（只读）</div>"]
     prev_link = (day - _timedelta(days=1)).isoformat()
     next_link = (day + _timedelta(days=1)).isoformat()
@@ -1947,7 +1947,7 @@ def share_page():
         '← 上一周</button>'
         f'<select id="wdsel" onchange="wdWeek(+this.value)" '
         f'style="font-size:14px;padding:6px 10px;border-radius:999px;'
-        f'border:1px solid #e0e2e8;background:#f3f3f5">{wk_opts}</select>'
+        f'border:1px solid #e0e2e8;background:linear-gradient(180deg,#fdf0ec,#fbe9e4)">{wk_opts}</select>'
         '<button type="button" id="wdnext" onclick="wdStep(1)">'
         '下一周 →</button></div>'
         f'<div class="wdbtns">{wd_btns}</div>{wd_panes}'
