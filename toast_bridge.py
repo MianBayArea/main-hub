@@ -495,6 +495,7 @@ def toast_closing_push():
 # in Railway env LARK_APP_ID / LARK_APP_SECRET, never in chat. The app
 # must be a collaborator (Can view) on each Base it reads.
 #   GET /api/lark/closing?days=14   Bearer DASHBOARD_TOKEN
+#   GET /api/lark/media?file_token=<ft>&extra=<bitablePerm json>
 #   GET /api/lark/base?app_token=..&table=<name or table_id>
 # ---------------------------------------------------------------------------
 LARK_BASE = "https://open.larksuite.com/open-apis"
@@ -788,15 +789,122 @@ def lark_base():
     out = []
     for row in rows:
         fields = {}
+        photos = []
         for key, val in (row.get("fields") or {}).items():
             if isinstance(val, (int, float)) or val is None:
                 fields[key] = val
             else:
                 fields[key] = _lark_text(val)
-        out.append({"record_id": row.get("record_id"), "fields": fields})
+            # Attachment fields: keep file_token + the bitablePerm extra
+            # from the attachment URL so /api/lark/media can download it.
+            if isinstance(val, list):
+                for item in val:
+                    if isinstance(item, dict) and item.get("file_token"):
+                        extra = None
+                        for link in (item.get("url"), item.get("tmp_url")):
+                            if link and "extra=" in link:
+                                qs = urllib.parse.urlparse(link).query
+                                extra = urllib.parse.parse_qs(qs).get(
+                                    "extra", [None])[0]
+                                if extra:
+                                    break
+                        photos.append({
+                            "field": key,
+                            "file_token": item.get("file_token"),
+                            "name": item.get("name"),
+                            "size": item.get("size"),
+                            "type": item.get("type"),
+                            "extra": extra,
+                        })
+        out.append({"record_id": row.get("record_id"), "fields": fields,
+                    "photos": photos})
     return jsonify({"ok": True, "table": match.get("name"),
                     "table_id": match["table_id"],
                     "count": len(out), "records": out})
+
+
+# ---------------------------------------------------------------------------
+# Lark media download proxy (2026-12-23, goods-receipt photos).
+#   GET /api/lark/media?file_token=<ft>&extra=<bitablePerm json>
+#   Bearer DASHBOARD_TOKEN. Streams the attachment bytes back; the Lark
+#   tenant token never leaves the bridge. Tries the medias download API
+#   first, then batch_get_tmp_download_url + fetch of the temporary link.
+# ---------------------------------------------------------------------------
+def _lark_media_bytes(file_token, extra):
+    """Return (bytes, content_type) or raise _LarkError with Lark's code."""
+    headers = {"Authorization": "Bearer " + _lark_token()}
+    params = {"extra": extra} if extra else {}
+    # Path 1: direct download.
+    url = (LARK_BASE + "/drive/v1/medias/"
+           + urllib.parse.quote(file_token, safe="") + "/download")
+    if params:
+        url += "?" + urllib.parse.urlencode(params)
+    req = urllib.request.Request(url, headers=headers)
+    try:
+        with urllib.request.urlopen(req, timeout=60) as resp:
+            ctype = resp.headers.get("Content-Type", "")
+            body = resp.read()
+        if body and "json" not in ctype:
+            return body, ctype or "application/octet-stream"
+        # JSON body on a 200 means an error envelope, not media bytes.
+        try:
+            data = json.loads(body)
+        except Exception:
+            return body, ctype or "application/octet-stream"
+        raise _LarkError(data.get("code"), data.get("msg", "download"))
+    except urllib.error.HTTPError as exc:
+        detail = exc.read().decode("utf-8", "replace")[:500]
+        try:
+            data = json.loads(detail)
+            raise _LarkError(data.get("code"),
+                             data.get("msg", detail[:200]))
+        except _LarkError:
+            raise
+        except Exception:
+            raise _LarkError(exc.code, detail[:200])
+
+
+def _lark_media_tmp(file_token, extra):
+    """Fallback: temporary download link, then fetch it without auth."""
+    params = {"file_tokens": file_token}
+    if extra:
+        params["extra"] = extra
+    data = _lark_get("/drive/v1/medias/batch_get_tmp_download_url", params)
+    links = data.get("tmp_download_urls") or []
+    link = None
+    for entry in links:
+        if entry.get("file_token") == file_token:
+            link = entry.get("tmp_download_url")
+            break
+    if not link and links:
+        link = links[0].get("tmp_download_url")
+    if not link:
+        raise _LarkError("no_tmp_url", "batch_get_tmp_download_url empty")
+    with urllib.request.urlopen(link, timeout=60) as resp:
+        return resp.read(), resp.headers.get(
+            "Content-Type", "application/octet-stream")
+
+
+@toast_bp.route("/api/lark/media")
+def lark_media():
+    if not _bridge_authed():
+        return jsonify({"error": "unauthorized"}), 401
+    file_token = request.args.get("file_token", "")
+    extra = request.args.get("extra") or None
+    if not file_token or not _re.fullmatch(r"[A-Za-z0-9_\-]+", file_token):
+        return jsonify({"error": "file_token required"}), 400
+    errors = []
+    for fetch in (_lark_media_bytes, _lark_media_tmp):
+        try:
+            body, ctype = fetch(file_token, extra)
+            from flask import Response
+            return Response(body, content_type=ctype,
+                            headers={"Cache-Control": "private, max-age=86400"})
+        except _LarkError as exc:
+            errors.append({"code": exc.code, "msg": exc.msg})
+        except Exception as exc:  # noqa: BLE001 - report type only
+            errors.append({"code": type(exc).__name__, "msg": str(exc)[:200]})
+    return jsonify({"ok": False, "errors": errors}), 502
 
 
 # ---------------------------------------------------------------------------
