@@ -1367,7 +1367,7 @@ justify-content:flex-end;height:100%}
 """
 
 
-def _share_page(body, title="Mian 三店总览"):
+def _share_page(body, title="MIÀN Dashboard"):
     return ("<!doctype html><html lang=\"zh\"><head><meta charset=\"utf-8\">"
             "<meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">"
             f"<title>{title}</title><style>{_SHARE_CSS}</style></head>"
@@ -1377,7 +1377,7 @@ def _share_page(body, title="Mian 三店总览"):
 def _pin_page(error=""):
     err = f'<p class="err">{_html.escape(error)}</p>' if error else ""
     return _share_page(
-        '<div class="pinbox"><h1 style="text-align:center">Mian 三店总览</h1>'
+        '<div class="pinbox"><h1 style="text-align:center">MIÀN Dashboard</h1>'
         '<p class="muted" style="text-align:center">请输入 PIN 查看</p>'
         f'{err}<form method="post" action="/share">'
         '<input name="pin" type="password" inputmode="numeric" '
@@ -1463,7 +1463,7 @@ def share_page():
     prev_week = week_totals(prev_days, full=True)
     updated = datetime.now(PT).strftime("%m/%d %H:%M")
 
-    parts = [f"<h1>Mian 三店总览</h1>"
+    parts = [f"<h1>MIÀN Dashboard</h1>"
              f"<div class=\"muted\">{day.isoformat()} · 更新于 {updated} PT"
              f"（只读）</div>"]
     prev_link = (day - _timedelta(days=1)).isoformat()
